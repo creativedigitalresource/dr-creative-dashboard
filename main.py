@@ -44,8 +44,9 @@ FORMER_DESIGNERS = [
 ]
 
 # QA checklist rollout — was Gaby-only for testing; turned on for the
-# whole team 2026-09-14.
-QA_ENABLED_BC_IDS = {d["bc_id"] for d in DESIGNERS}
+# whole team 2026-09-14. Sunset 2026-11-24 per Richard: off for everyone,
+# templates/certificates/endpoints kept so old certificate links still work.
+QA_ENABLED_BC_IDS = set()
 
 # Richard's own todos — fetched through the same pipeline as designers for the
 # My Stuff tab, but kept out of designers_out so team analytics stay clean

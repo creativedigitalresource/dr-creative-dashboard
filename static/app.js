@@ -98,9 +98,8 @@ async function boot() {
     if (!status.last_updated || status.stale) {
       startPolling();
     }
-    // QA feedback isn't tied to the Basecamp/Everhour refresh cycle above,
-    // so it gets its own light poll to keep the tab badge current.
-    setInterval(loadQaFeedbackBadge, 60000);
+    // QA feedback badge poll removed with the QA Checklists tab (sunset
+    // 2026-11-24).
   } catch (e) {
     const grid = document.getElementById("designer-grid");
     if (grid) grid.innerHTML = `<div class="loading-card" style="color:red;font-size:13px">
@@ -145,7 +144,7 @@ function connectSSE() {
 // ---------------------------------------------------------------------------
 
 async function loadAll() {
-  await Promise.all([loadUnassigned(), loadDesigners(), loadMyStuff(), loadEstimateGuide(), loadQaFeedbackBadge()]);
+  await Promise.all([loadUnassigned(), loadDesigners(), loadMyStuff(), loadEstimateGuide()]);
   await loadCalendar();
   updateLastUpdated();
   resetRefreshBtn();

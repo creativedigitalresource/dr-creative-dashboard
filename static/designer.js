@@ -47,15 +47,6 @@ const TEAM_GUIDE_SECTIONS = [
     `,
   },
   {
-    id: "qa",
-    title: "QA Checklist",
-    subtitle: "If enabled for you — check items off or mark N/A",
-    body: `
-      <p>Pick a service, work through the checklist. Each item has two buttons: <strong>✓ Done</strong> when you've actually verified it, or <strong>N/A</strong> when it just doesn't apply to this stage or this piece of creative — both count as satisfied, only a real untouched item blocks you from finishing. Tap the same button again to undo it.</p>
-      <p>Finishing the checklist gives you a shareable certificate link — paste that into the Basecamp to-do as your sign-off.</p>
-    `,
-  },
-  {
     id: "everhour",
     title: "Everhour button",
     subtitle: "One click to log time on a specific task",
