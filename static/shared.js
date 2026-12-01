@@ -2012,21 +2012,34 @@ window.addEventListener("resize", _updateHeaderHeightVar);
 
 // ---------------------------------------------------------------------------
 // Email clients (2026-12-01) — one renderer for the manager's Email tab
-// (mode "admin": every client, designer filter, needs-attention + calendar)
-// and a designer's own Email tab (mode "designer": their clients only, with
-// a work plan up top). Data comes from email_ops.py via /api/email or
-// /api/my/{token}/email; nothing here writes to Basecamp.
+// (mode "admin": every client, designer filter) and a designer's own Email
+// tab (mode "designer": their clients only). Layout: summary tiles, then
+// Your move / Waiting on someone / Next 6 weeks, then a client table with a
+// detail panel for the selected client. Data comes from email_ops.py via
+// /api/email or /api/my/{token}/email; nothing here writes to Basecamp.
 // ---------------------------------------------------------------------------
 const _EM_MONTHS = ["January", "February", "March", "April", "May", "June", "July",
   "August", "September", "October", "November", "December"];
-const _EM_STATUS = {
-  behind: ["Behind", "em-st-behind"], missing: ["Missing", "em-st-behind"],
+const _EM_MANAGER = "Richard";  // admin view splits out what's waiting on the manager
+const _EM_STEPS = ["Plan", "Copy & design", "Review", "Approval", "Send", "Report"];
+const _EM_PHASE_STEP = [0, 1, 2, 3, 4, 4, 5];  // email_ops phase 0-6 -> stepper step
+const _EM_PILL = {
+  send_passed: ["Send passed", "em-st-behind"], no_todo: ["No to-do", "em-st-purple"],
+  late: ["Late", "em-st-behind"], waiting: ["Waiting", "em-st-soon"],
   due_soon: ["Due soon", "em-st-soon"], on_track: ["On track", "em-st-ok"],
-  upcoming: ["Upcoming", "em-st-muted"], no_dates: ["No dates", "em-st-muted"],
-  on_hold: ["On hold", "em-st-muted"],
+  upcoming: ["Upcoming", "em-st-muted"], none: ["No open work", "em-st-muted"],
 };
-const _EM_PHASES = ["Plan", "Copy & design", "Internal review", "Client review", "Approved", "Scheduled", "Report"];
-let _emData = null, _emMode = "admin", _emFilter = "all", _emRootId = null, _emUrl = null;
+const _EM_RANK = { send_passed: 0, no_todo: 1, late: 2, waiting: 3, due_soon: 4, on_track: 5, upcoming: 6, none: 7 };
+const _EM_FOCUS = {
+  month: ["Sends this month", it => it.sendDate && it.sendDate.slice(0, 7) === _emData.today.slice(0, 7)],
+  late: ["Late", it => it.st === "late" && it.cat === "move" && !it.report],
+  no_todo: ["No to-do", it => it.st === "no_todo"],
+  send_passed: ["Send passed", it => it.st === "send_passed"],
+  waiting: ["Waiting", it => it.cat === "waiting"],
+  reports: ["Reports overdue", it => it.report && it.st === "late"],
+};
+let _emData = null, _emMode = "admin", _emFilter = "all", _emFocus = null, _emSel = null, _emWeek = null, _emAll = false;
+let _emRootId = null, _emUrl = null;
 
 function _emDate(iso) {
   if (!iso) return "";
@@ -2034,16 +2047,30 @@ function _emDate(iso) {
   return d.toLocaleDateString("en-US", { weekday: "short", month: "numeric", day: "numeric" });
 }
 
-function _emStatusPill(status) {
-  const [label, cls] = _EM_STATUS[status] || [status, "em-st-muted"];
-  return `<span class="em-status ${cls}">${esc(label)}</span>`;
+function _emShort(iso) {
+  return new Date(iso + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-function _emPhaseBar(phase) {
-  if (phase === null || phase === undefined) return "";
-  return `<span class="em-phase" title="${esc(_EM_PHASES[phase])}">${_EM_PHASES.map((_, i) =>
-    `<i class="${i < phase ? "done" : i === phase ? "now" : ""}"></i>`).join("")}</span>
-    <span class="em-phase-label">${esc(_EM_PHASES[phase])}</span>`;
+function _emShift(iso, n) {
+  const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+function _emDays(iso, today) {
+  return Math.round((new Date(iso + "T12:00:00") - new Date(today + "T12:00:00")) / 864e5);
+}
+
+function _emRel(iso, today) {
+  const n = _emDays(iso, today);
+  if (n === 0) return "today";
+  if (n === 1) return "tomorrow";
+  if (n === -1) return "1 day late";
+  return n > 0 ? `in ${n} days` : `${-n} days late`;
+}
+
+function _emPill(st) {
+  const [label, cls] = _EM_PILL[st] || [st, "em-st-muted"];
+  return `<span class="em-status ${cls}">${esc(label)}</span>`;
 }
 
 function _emPerson(data, bcId) {
@@ -2052,162 +2079,293 @@ function _emPerson(data, bcId) {
   return `<span class="em-person" style="--c:${esc(p.color)}">${p.avatar ? `<img src="${esc(p.avatar)}" alt="">` : ""}${esc(p.name)}</span>`;
 }
 
+function _emEst(on) {
+  return on ? ` <span class="em-est" title="Not in the brief: estimated from past sends">est.</span>` : "";
+}
+
 // Everything that needs doing, one row each: each open to-do's next SOP
 // milestone, plus sends the cadence says are coming that have no to-do yet.
-function _emWorkItems(data) {
-  const today = data.today;
-  const in14 = new Date(today + "T12:00:00"); in14.setDate(in14.getDate() + 14);
-  const horizon = in14.toISOString().slice(0, 10);
+// cat "move" = the designer acts; "waiting" = the ball is with someone else.
+function _emItems(data) {
+  const horizon = _emShift(data.today, 14);
   const items = [];
   data.clients.forEach(c => {
     c.open.forEach(o => {
       if (!o.next_date) return;
+      const st = o.status === "behind" ? "late" : o.status;
+      const task = o.kind !== "campaign";
       items.push({
-        date: o.next_date, client: c, status: o.status, url: o.url, title: o.title,
-        text: o.action || o.next_label, sub: o.action && o.next_label ? `${o.next_label} ${_emDate(o.next_date)}` : "",
-        flags: o.flags, phase: o.phase,
+        date: o.next_date, c, o, st, url: o.url, title: o.clean_title || o.title, raw: o.title,
+        cat: o.waiting_on && st !== "send_passed" ? "waiting" : "move",
+        text: task ? (o.next_label && o.next_label !== "Due" ? o.next_label : "Finish this to-do") : (o.action || o.next_label),
+        milestone: task ? "" : o.next_label, waiting: o.waiting_on, report: o.phase === 6,
+        sendDate: o.kind === "campaign" ? o.target_send : null, flags: o.flags || [],
       });
     });
     c.expected.forEach(e => {
       if (e.series) return;
-      const month = _EM_MONTHS[(e.month || 1) - 1];
+      const name = `${_EM_MONTHS[e.month - 1]} ${e.label}`;
+      const ask = c.am && c.am !== _EM_MANAGER ? ` or ask ${c.am}` : "";
       if (e.status === "missing") {
-        items.push({
-          date: e.milestones.design, client: c, status: "behind", url: c.project_url,
-          title: `${month} ${e.label}`, text: `No ${month} ${e.label} to-do yet: create it or ask ${c.am}`,
-          sub: `Send ${_emDate(e.date)}${e.estimated ? " (estimated)" : ""}`, flags: [],
-        });
+        items.push({ date: e.milestones.design, c, st: "no_todo", cat: "move", url: c.project_url, title: name,
+          text: `No to-do yet: create it in Basecamp${ask}`, milestone: `Send ${_emDate(e.date)}`,
+          est: e.estimated, sendDate: e.date, flags: [] });
       } else if (e.status === "not_started" && e.milestones.start <= horizon) {
-        items.push({
-          date: e.milestones.start, client: c, status: "upcoming", url: c.project_url,
-          title: `${month} ${e.label}`, text: `Start the ${month} ${e.label}`,
-          sub: `Copy + design due ${_emDate(e.milestones.design)}, send ${_emDate(e.date)}${e.estimated ? " (estimated)" : ""}`, flags: [],
-        });
+        items.push({ date: e.milestones.start, c, st: "upcoming", cat: "move", url: c.project_url, title: name,
+          text: `Start the ${name}`, milestone: `Copy + design due ${_emDate(e.milestones.design)}`,
+          sendDate: e.date, flags: [] });
       }
     });
   });
-  return items.sort((a, b) => a.date.localeCompare(b.date));
+  return items.sort((a, b) => a.date.localeCompare(b.date) || (_EM_RANK[a.st] ?? 9) - (_EM_RANK[b.st] ?? 9));
 }
 
-function _emWorkRow(it, data, showDesigner) {
-  return `<div class="em-work-row">
-    <div class="em-work-date">${esc(_emDate(it.date))}</div>
-    <div class="em-work-main">
-      <div class="em-work-text">${esc(it.text)}</div>
-      <div class="em-work-sub"><b>${esc(it.client.name)}</b> &middot;
-        <a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(truncate(it.title, 80))}</a>
-        ${it.sub ? ` &middot; ${esc(it.sub)}` : ""}</div>
-      ${it.flags && it.flags.length ? `<div class="em-flags">${it.flags.map(f => `<span class="em-flag">${esc(f)}</span>`).join("")}</div>` : ""}
-    </div>
-    ${showDesigner ? _emPerson(data, it.client.designer_bc_id) : ""}
-    ${_emStatusPill(it.status)}
-  </div>`;
+function _emDue(it, today) {
+  if (it.st === "no_todo") return `<span class="em-due em-due-purple">No to-do</span>`;
+  if (it.st === "send_passed") return `<span class="em-due em-due-bad">Send passed</span>`;
+  const n = _emDays(it.date, today);
+  const cls = n < 0 ? "em-due-bad" : n <= 2 ? "em-due-warn" : "";
+  return `<span class="em-due ${cls}">${esc(_emRel(it.date, today))}</span>`;
 }
 
-function _emWorkPlan(data, showDesigner, skipOverdue) {
-  // Admin passes skipOverdue: those rows already sit under Needs attention.
-  const items = _emWorkItems(data).filter(it => !skipOverdue || it.date >= data.today);
-  if (!items.length) return `<div class="attention-empty">Nothing to do on email right now.</div>`;
-  const today = new Date(data.today + "T12:00:00");
-  const endWeek = new Date(today); endWeek.setDate(today.getDate() + (7 - today.getDay()) % 7);
-  const endNext = new Date(endWeek); endNext.setDate(endWeek.getDate() + 7);
-  const iso = d => d.toISOString().slice(0, 10);
-  const groups = [
-    ["Overdue", it => it.date < data.today],
-    ["This week", it => it.date >= data.today && it.date <= iso(endWeek)],
-    ["Next week", it => it.date > iso(endWeek) && it.date <= iso(endNext)],
-    ["Later", it => it.date > iso(endNext)],
-  ];
-  return groups.map(([label, fn]) => {
-    const rows = items.filter(fn);
-    if (!rows.length) return "";
-    return `<div class="em-work-group"><div class="em-group-head">${label} <span>${rows.length}</span></div>
-      ${rows.map(it => _emWorkRow(it, data, showDesigner)).join("")}</div>`;
-  }).join("");
+function _emTaskCell(it) {
+  return `<a class="em-task" href="${esc(it.url)}" target="_blank" rel="noopener" title="${esc(it.raw || it.title)}">${esc(it.title)}</a>
+    <div class="em-task-sub">${esc(it.text || "")}${it.milestone && it.cat === "move" ? ` &middot; ${esc(it.milestone)}` : ""}${_emEst(it.est)}</div>
+    ${it.flags.length ? `<div class="em-flags">${it.flags.map(f => `<span class="em-flag">${esc(f)}</span>`).join("")}</div>` : ""}`;
 }
 
-// Next ~6 weeks of sends, approvals and reports across the clients shown.
-function _emCalendar(data) {
-  const end = new Date(data.today + "T12:00:00"); end.setDate(end.getDate() + 45);
-  const endIso = end.toISOString().slice(0, 10);
+function _emMoveTable(items, data, admin) {
+  if (!items.length) return `<div class="attention-empty">Nothing here. Nice.</div>`;
+  return `<table class="em-table"><thead><tr><th>Date</th><th>Task</th><th>Client</th>${admin ? "<th>Owner</th>" : ""}<th>Due</th></tr></thead>
+    <tbody>${items.map(it => `<tr class="em-row-${esc(it.st)}">
+      <td class="em-td-date" data-l="Date">${esc(_emShort(it.date))}</td>
+      <td class="em-td-task">${_emTaskCell(it)}</td>
+      <td data-l="Client"><a href="#" class="em-client-link" onclick="selectEmailClient('${esc(it.c.key)}');return false">${esc(it.c.name)}</a></td>
+      ${admin ? `<td data-l="Owner">${_emPerson(data, it.c.designer_bc_id)}</td>` : ""}
+      <td data-l="Due">${_emDue(it, data.today)}</td>
+    </tr>`).join("")}</tbody></table>`;
+}
+
+function _emWaitReason(it) {
+  if (it.o && it.o.phase === 3) return it.c.approver === "internal" ? "Internal approval" : `Client approval (follow up with ${it.c.am})`;
+  return it.report ? "Has the report to-do" : "Has the to-do";
+}
+
+function _emWaitTable(items, data) {
+  if (!items.length) return `<div class="attention-empty">Nothing waiting.</div>`;
+  return `<table class="em-table"><thead><tr><th>Date</th><th>Task</th><th>Waiting on</th><th>Due</th></tr></thead>
+    <tbody>${items.map(it => {
+      const touched = it.o && it.o.updated_at ? `Last updated ${_emShort(it.o.updated_at)}` : "";
+      return `<tr class="em-row-${it.st === "late" ? "late" : "waiting"}">
+        <td class="em-td-date" data-l="Date">${esc(_emShort(it.date))}</td>
+        <td class="em-td-task"><a class="em-task" href="${esc(it.url)}" target="_blank" rel="noopener" title="${esc(it.raw || it.title)}">${esc(it.title)}</a>
+          <div class="em-task-sub"><a href="#" class="em-client-link" onclick="selectEmailClient('${esc(it.c.key)}');return false">${esc(it.c.name)}</a>${it.milestone ? ` &middot; ${esc(it.milestone)}` : ""}</div></td>
+        <td data-l="Waiting on"><b>${esc(it.waiting)}</b><div class="em-task-sub">${esc(_emWaitReason(it))}</div></td>
+        <td data-l="Due" title="${esc(touched)}">${_emDue(it, data.today)}</td>
+      </tr>`;
+    }).join("")}</tbody></table>`;
+}
+
+// Sends, approvals and reports over the next 6 weeks, for the week table.
+function _emEvents(data, endIso) {
   const ev = [];
-  const push = (date, c, kind, label, url, extra) => {
-    if (date && date >= data.today && date <= endIso) ev.push({ date, c, kind, label, url, extra });
+  const push = (date, c, kind, label, url, note) => {
+    if (date && date >= data.today && date <= endIso) ev.push({ date, c, kind, label, url, note });
   };
   data.clients.forEach(c => {
     c.open.forEach(o => {
       if (o.kind !== "campaign" || !o.milestones) return;
-      const name = o.send_label || "Email";
-      if (o.phase !== null && o.phase < 4) push(o.milestones.approval, c, "Approval", name, o.url);
-      if (o.phase !== null && o.phase < 6) push(o.milestones.send, c, "Send", name, o.url, o.target_source === "cadence" ? "estimated" : "");
-      if (o.phase === 6) push(o.next_date, c, "Report", name, o.url);
+      const name = o.clean_title || o.send_label || "Email";
+      if (o.phase !== null && o.phase < 4) push(o.milestones.approval, c, "approval", name, o.url);
+      if (o.phase !== null && o.phase < 6) push(o.milestones.send, c, "send", name, o.url, o.target_source === "cadence" ? "est." : "");
+      if (o.phase === 6) push(o.next_date, c, "report", name, o.url);
     });
     c.expected.forEach(e => {
       if (e.status === "linked" || e.status === "done") return;
-      push(e.date, c, "Send", e.label, c.project_url, e.series ? "" : (e.status === "missing" ? "no to-do" : "planned"));
+      const name = e.series ? e.label : `${_EM_MONTHS[e.month - 1]} ${e.label}`;
+      push(e.date, c, "send", name, c.project_url, e.status === "missing" ? "no to-do" : e.series ? "" : "not started");
+      if (!e.series && e.milestones) push(e.milestones.approval, c, "approval", name, c.project_url, e.status === "missing" ? "no to-do" : "not started");
     });
   });
-  if (!ev.length) return `<div class="attention-empty">Nothing on the calendar in the next 6 weeks.</div>`;
-  ev.sort((a, b) => a.date.localeCompare(b.date) || a.kind.localeCompare(b.kind));
-  return `<div class="em-cal">${ev.map(e => `<div class="em-cal-row em-cal-${e.kind.toLowerCase()}">
-    <span class="em-cal-date">${esc(_emDate(e.date))}</span>
-    <span class="em-cal-kind">${esc(e.kind)}</span>
-    <span class="em-cal-what"><b>${esc(e.c.name)}</b> &middot; <a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.label)}</a>
-      ${e.extra ? `<em>${esc(e.extra)}</em>` : ""}</span>
-  </div>`).join("")}</div>`;
+  return ev.sort((a, b) => a.date.localeCompare(b.date) || a.kind.localeCompare(b.kind));
 }
 
-function _emClientCard(c, data, showDesigner) {
+function _emWeeks(data) {
+  const dow = (new Date(data.today + "T12:00:00").getDay() + 6) % 7;
+  const start = _emShift(data.today, -dow);
+  const ev = _emEvents(data, _emShift(start, 41));
+  const kinds = [["send", "Send"], ["approval", "Approval"], ["report", "Report"]];
+  const rows = [];
+  for (let w = 0; w < 6; w++) {
+    const a = _emShift(start, w * 7), b = _emShift(a, 6);
+    const inWeek = ev.filter(e => e.date >= a && e.date <= b);
+    const open = _emWeek === a;
+    rows.push(`<tr class="em-week ${open ? "open" : ""} ${inWeek.length ? "" : "empty"}" onclick="toggleEmailWeek('${a}')">
+      <td class="em-td-date">${esc(_emShort(a))} &ndash; ${esc(_emShort(b))}</td>
+      ${kinds.map(([k, l]) => {
+        const n = inWeek.filter(e => e.kind === k).length;
+        return `<td>${n ? `<span class="em-count em-count-${k}">${n} ${l}${n === 1 ? "" : "s"}</span>` : `<span class="em-zero">&ndash;</span>`}</td>`;
+      }).join("")}
+    </tr>`);
+    if (open) {
+      rows.push(`<tr class="em-week-detail"><td colspan="4">${inWeek.length ? inWeek.map(e => `<div class="em-ev">
+        <span class="em-ev-date">${esc(_emDate(e.date))}</span>
+        <span class="em-count em-count-${e.kind}">${esc(e.kind)}</span>
+        <span class="em-ev-what"><b>${esc(e.c.name)}</b> &middot; <a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.label)}</a>${e.note ? ` <em>${esc(e.note)}</em>` : ""}</span>
+      </div>`).join("") : `<div class="em-task-sub">Nothing this week.</div>`}</td></tr>`);
+    }
+  }
+  return `<table class="em-table em-weeks"><thead><tr><th>Week of</th><th>Sends</th><th>Approvals</th><th>Reports</th></tr></thead>
+    <tbody>${rows.join("")}</tbody></table>
+    <div class="em-task-sub em-hint">Click a week to see what's in it.</div>`;
+}
+
+function _emStepper(phase, c) {
+  if (phase === null || phase === undefined) return "";
+  const now = _EM_PHASE_STEP[phase];
+  const labels = _EM_STEPS.map((l, i) => i === 3 ? (c.approver === "internal" ? `${c.approver_name} OK` : "Client OK") : l);
+  return `<div class="em-stepper">${labels.map((l, i) => `<div class="em-step ${i < now ? "done" : i === now ? "now" : ""}">
+    <i>${i < now ? "&#10003;" : i + 1}</i><span>${esc(l)}</span></div>`).join("")}</div>`;
+}
+
+// One line per client for the table: worst status, the campaign that
+// status comes from, what to do about it, and the next send.
+function _emSummary(c, items, today) {
+  const mine = items.filter(it => it.c === c);
+  const rank = it => it.cat === "waiting" ? "waiting" : it.st;
+  const worst = mine.slice().sort((a, b) => _EM_RANK[rank(a)] - _EM_RANK[rank(b)] || a.date.localeCompare(b.date))[0];
+  const camp = (worst && worst.o && worst.o.phase !== null ? worst.o : null)
+    || c.open.filter(o => o.kind === "campaign" && o.phase !== null && o.phase < 6)[0] || null;
+  const sends = c.expected.filter(e => e.status !== "done" && e.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+  const next = sends[0];
+  return {
+    st: worst ? rank(worst) : "none", worst, camp,
+    action: worst ? (worst.cat === "waiting" ? `Waiting on ${worst.waiting}` : worst.text) : "Nothing open",
+    next, nextName: next ? (next.series ? next.label : `${_EM_MONTHS[next.month - 1]} ${next.label}`) : "",
+  };
+}
+
+function _emClientTable(data, items, admin) {
+  const rows = data.clients.map(c => ({ c, s: _emSummary(c, items, data.today) }))
+    .sort((a, b) => _EM_RANK[a.s.st] - _EM_RANK[b.s.st] || ((a.s.next || {}).date || "9").localeCompare((b.s.next || {}).date || "9"));
+  return `<table class="em-table em-clients"><thead><tr><th>Client</th>${admin ? "<th>Owner</th>" : ""}<th>Current step</th><th>Status</th><th>Next action</th><th>Next send</th></tr></thead>
+    <tbody>${rows.map(({ c, s }) => {
+      const step = s.camp ? _EM_PHASE_STEP[s.camp.phase] : null;
+      const stepLabel = step === null ? "" : step === 3 ? (c.approver === "internal" ? `${c.approver_name} OK` : "Client OK") : _EM_STEPS[step];
+      return `<tr class="em-row-${esc(s.st)} ${_emSel === c.key ? "selected" : ""}" onclick="selectEmailClient('${esc(c.key)}')">
+        <td class="em-td-client"><b>${esc(c.name)}</b></td>
+        ${admin ? `<td data-l="Owner">${_emPerson(data, c.designer_bc_id)}</td>` : ""}
+        <td data-l="Step">${step === null ? `<span class="em-zero">&ndash;</span>` : `<span class="em-step-num">${step + 1}</span> ${esc(stepLabel)}`}</td>
+        <td data-l="Status">${_emPill(s.st)}</td>
+        <td data-l="Next action" class="em-td-action">${esc(s.action)}</td>
+        <td data-l="Next send">${s.next ? `<b class="${_emDays(s.next.date, data.today) < 0 ? "em-due-bad" : ""}">${esc(_emShort(s.next.date))}</b>
+          <span class="em-task-sub">${esc(_emRel(s.next.date, data.today).replace(" late", " ago"))}</span>${_emEst(s.next.estimated)}
+          <div class="em-task-sub">${esc(s.nextName)}</div>` : `<span class="em-zero">&ndash;</span>`}</td>
+      </tr>`;
+    }).join("")}</tbody></table>`;
+}
+
+function _emDetail(c, data, items, admin) {
+  const s = _emSummary(c, items, data.today);
   const approval = c.approver === "internal"
-    ? `${esc(c.approver_name || "AM")} approves (internal)`
-    : `Client approves, ${c.approval_lead_days} days before send`;
+    ? `${esc(c.approver_name)} approves (internal)`
+    : `Client approves ${c.approval_lead_days} days before send`;
+  const camps = c.open.filter(o => o.kind === "campaign");
+  const tasks = c.open.filter(o => o.kind !== "campaign");
   const upcoming = c.expected.filter(e => !e.series && e.status !== "linked" && e.status !== "done")
     .sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4);
   const series = c.expected.filter(e => e.series);
-  return `<div class="em-card">
-    <div class="em-card-head">
+  const templates = c.parked.filter(p => !p.on_hold).length;
+  return `<div class="em-detail" id="em-detail">
+    <div class="em-detail-head">
       <div>
-        <div class="em-card-name"><a href="${esc(c.project_url)}" target="_blank" rel="noopener">${esc(c.name)}</a></div>
-        <div class="em-card-meta">AM ${esc(c.am)} &middot; ${esc(c.esp || "Platform not documented")} &middot; ${approval}</div>
+        <h3><a href="${esc(c.project_url)}" target="_blank" rel="noopener">${esc(c.name)} &#8599;</a></h3>
+        <div class="em-task-sub">AM ${esc(c.am)} &middot; ${esc(c.esp || "Platform not documented")} &middot; ${approval}</div>
       </div>
-      ${showDesigner ? _emPerson(data, c.designer_bc_id) : ""}
+      ${admin ? _emPerson(data, c.designer_bc_id) : ""}
     </div>
-    <div class="em-sends">${c.sends.map(s => `<div class="em-send"><b>${esc(s.label)}</b>
-      <span${s.estimated ? ` class="em-est" title="Not in the brief: estimated from past sends"` : ""}>${esc(s.rule_label)}</span></div>`).join("")}</div>
-    ${c.missing.length ? `<div class="em-flags">${c.missing.map(m => `<span class="em-flag">Missing: ${esc(m)}</span>`).join("")}</div>` : ""}
-    ${c.rules.length || c.brief_url ? `<details class="em-rules"><summary>Client rules${c.brief_url ? "" : ""}</summary>
-      <ul>${c.rules.map(r => `<li>${esc(r)}</li>`).join("")}</ul>
-      ${c.brief_url ? `<a href="${esc(c.brief_url)}" target="_blank" rel="noopener">Open the full client brief</a>` : ""}
-    </details>` : ""}
-    <div class="em-section-label">In progress</div>
-    ${c.open.length ? c.open.map(o => `<div class="em-camp">
-      <div class="em-camp-top">
-        <a href="${esc(o.url)}" target="_blank" rel="noopener" class="em-camp-title">${esc(truncate(o.title, 90))}</a>
-        ${_emStatusPill(o.status)}
+    <div class="em-detail-top">
+      <div class="em-rules-box">
+        <div class="em-section-label">Key rules</div>
+        <ul>
+          ${c.sends.map(x => `<li><b>${esc(x.label)}:</b> ${esc(x.rule_label)}${_emEst(x.estimated)}</li>`).join("")}
+          ${c.rules.map(r => `<li>${esc(r)}</li>`).join("")}
+        </ul>
+        ${c.brief_url ? `<a class="em-brief" href="${esc(c.brief_url)}" target="_blank" rel="noopener">Open the full client brief</a>` : ""}
+        ${c.missing.length ? `<div class="em-flags">${c.missing.map(m => `<span class="em-flag">Missing: ${esc(m)}</span>`).join("")}</div>` : ""}
       </div>
-      <div class="em-camp-bottom">
-        ${_emPhaseBar(o.phase)}
-        ${o.next_label ? `<span class="em-next">${esc(o.next_label)}: <b>${esc(_emDate(o.next_date))}</b></span>` : ""}
-        ${o.target_send && o.kind === "campaign" ? `<span class="em-next">Send ${esc(_emDate(o.target_send))}${o.target_source === "cadence" ? " (est.)" : ""}</span>` : ""}
-        ${o.assignees.length ? `<span class="em-next">With ${esc(o.assignees.join(", "))}</span>` : `<span class="em-next em-warn">Unassigned</span>`}
+      <div class="em-health">
+        <div class="em-section-label">Status</div>
+        ${_emPill(s.st)}
+        <div class="em-health-why">${esc(s.action)}</div>
       </div>
-      ${o.flags.length ? `<div class="em-flags">${o.flags.map(f => `<span class="em-flag">${esc(f)}</span>`).join("")}</div>` : ""}
-    </div>`).join("") : `<div class="attention-empty">No open email to-dos.</div>`}
-    ${upcoming.length ? `<div class="em-section-label">Coming up</div>${upcoming.map(e => `<div class="em-up">
-      <span>${esc(_EM_MONTHS[e.month - 1])} ${esc(e.label)}</span>
-      <span class="em-next">Send ${esc(_emDate(e.date))}${e.estimated ? " (est.)" : ""} &middot; start by ${esc(_emDate(e.milestones.start))}</span>
-      ${e.status === "missing" ? _emStatusPill("missing") : ""}
+    </div>
+    <div class="em-section-label">In progress (${camps.length})</div>
+    ${camps.length ? camps.map(o => {
+      const st = o.status === "behind" ? "late" : o.status;
+      return `<div class="em-camp">
+        <div class="em-camp-top">
+          <a class="em-task" href="${esc(o.url)}" target="_blank" rel="noopener" title="${esc(o.title)}">${esc(o.clean_title || o.title)}</a>
+          ${_emPill(o.waiting_on && st !== "send_passed" ? "waiting" : st)}
+        </div>
+        ${_emStepper(o.phase, c)}
+        <div class="em-task-sub">
+          ${o.next_label ? `${esc(o.next_label)}: <b>${esc(_emDate(o.next_date))}</b> (${esc(_emRel(o.next_date, data.today))})` : ""}
+          ${o.target_send ? ` &middot; Send ${esc(_emDate(o.target_send))}${_emEst(o.target_source === "cadence")}` : ""}
+          &middot; ${o.waiting_on ? `With ${esc(o.waiting_on)}` : o.unassigned ? `<span class="em-warn">Unassigned</span>` : esc(o.action || "")}
+        </div>
+        ${o.flags.length ? `<div class="em-flags">${o.flags.map(f => `<span class="em-flag">${esc(f)}</span>`).join("")}</div>` : ""}
+      </div>`;
+    }).join("") : `<div class="em-task-sub">No campaign to-dos open.</div>`}
+    ${tasks.length ? `<div class="em-section-label">Other email to-dos</div>${tasks.map(o => `<div class="em-up">
+      <a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.clean_title || o.title)}</a>
+      <span class="em-task-sub">${esc(o.next_label === "Due" ? "Due" : o.next_label || "")} ${esc(_emDate(o.next_date))}${o.waiting_on ? ` &middot; with ${esc(o.waiting_on)}` : ""}</span>
     </div>`).join("")}` : ""}
-    ${series.length ? `<div class="em-section-label">Drip schedule</div><div class="em-next">${series.map(e => esc(_emDate(e.date))).join(" &middot; ")}</div>` : ""}
-    ${c.parked.length ? `<details class="em-parked"><summary>${c.parked.length} undated or on-hold to-do${c.parked.length === 1 ? "" : "s"}</summary>
+    ${upcoming.length ? `<div class="em-section-label">Upcoming sends</div>${upcoming.map(e => `<div class="em-up">
+      <span><b>${esc(_EM_MONTHS[e.month - 1])} ${esc(e.label)}</b></span>
+      <span class="em-task-sub">Send ${esc(_emDate(e.date))}${_emEst(e.estimated)} &middot; start by ${esc(_emDate(e.milestones.start))}</span>
+      ${e.status === "missing" ? _emPill("no_todo") : ""}
+    </div>`).join("")}` : ""}
+    ${series.length ? `<div class="em-section-label">Drip schedule</div><div class="em-task-sub">${series.map(e => esc(_emShort(e.date))).join(" &middot; ")}</div>` : ""}
+    ${c.parked.length ? `<details class="em-parked"><summary>${templates ? `${templates} template to-do${templates === 1 ? "" : "s"} (not started)` : ""}${templates && templates < c.parked.length ? ", " : ""}${c.parked.length - templates ? `${c.parked.length - templates} on hold` : ""}</summary>
       <ul>${c.parked.map(p => `<li><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(truncate(p.title, 90))}</a>${p.on_hold ? " <em>on hold</em>" : ""}</li>`).join("")}</ul>
     </details>` : ""}
   </div>`;
 }
 
-function setEmailFilter(key) {
-  _emFilter = key;
+function _emTiles(data, items, admin) {
+  const month = data.today.slice(0, 7);
+  const sends = [];
+  data.clients.forEach(c => c.expected.forEach(e => { if (e.date.slice(0, 7) === month) sends.push(e); }));
+  const done = sends.filter(e => e.status === "done").length;
+  const missing = sends.filter(e => e.status === "missing").length;
+  const count = k => items.filter(_EM_FOCUS[k][1]).length;
+  const onYou = items.filter(it => it.cat === "waiting" && (it.waiting || "").includes(_EM_MANAGER)).length;
+  const monthName = _EM_MONTHS[Number(month.slice(5)) - 1];
+  const tiles = [
+    ["month", sends.length, "Sends this month", `${monthName}: ${done} done, ${sends.length - done - missing} in progress${missing ? `, ${missing} no to-do` : ""}`, "blue"],
+    ["late", count("late"), "Late", "A deadline passed: designer's move", "red"],
+    ["no_todo", count("no_todo"), "No to-do", "Send coming with no to-do in Basecamp", "purple"],
+    ["send_passed", count("send_passed"), "Send passed", "Send date passed, email not sent", "red"],
+    ["waiting", count("waiting"), "Waiting", admin && onYou ? `${onYou} on you, the rest with clients or teammates` : "With the client or a teammate", "amber"],
+    ["reports", count("reports"), "Reports overdue", "Report past its due date", "gray"],
+  ];
+  return `<div class="em-tiles">${tiles.map(([k, n, label, sub, tone]) => `<button class="em-tile em-tone-${tone} ${_emFocus === k ? "active" : ""} ${n ? "" : "zero"}" onclick="setEmailFocus('${k}')">
+    <span class="em-tile-n">${n}</span>
+    <span class="em-tile-label">${esc(label)}</span>
+    <span class="em-tile-sub">${esc(sub)}</span>
+  </button>`).join("")}</div>`;
+}
+
+function setEmailFilter(key) { _emFilter = key; renderEmailView(); }
+function setEmailFocus(key) { _emFocus = _emFocus === key ? null : key; renderEmailView(); }
+function toggleEmailAll() { _emAll = !_emAll; renderEmailView(); }
+function toggleEmailWeek(iso) { _emWeek = _emWeek === iso ? null : iso; renderEmailView(); }
+function selectEmailClient(key) {
+  _emSel = key;
   renderEmailView();
+  const el = document.getElementById("em-detail");
+  if (el && window.innerWidth < 1100) el.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function renderEmailView() {
@@ -2222,7 +2380,23 @@ function renderEmailView() {
     return;
   }
   const owners = [...new Set(_emData.clients.map(c => String(c.designer_bc_id)))];
-  const attention = _emWorkItems(data).filter(it => it.status === "behind");
+  const items = _emItems(data);
+  const shown = _emFocus ? items.filter(_EM_FOCUS[_emFocus][1]) : items;
+  // Your move shows the next 7 days plus anything already late; the rest
+  // sits behind "Show all" so the list stays short.
+  const moveAll = shown.filter(it => it.cat === "move");
+  const soon = _emShift(data.today, 7);
+  const move = _emAll || _emFocus ? moveAll : moveAll.filter(it => it.date <= soon);
+  const hidden = moveAll.length - move.length;
+  const wait = shown.filter(it => it.cat === "waiting");
+  const onYou = admin ? wait.filter(it => (it.waiting || "").includes(_EM_MANAGER)) : [];
+  const others = wait.filter(it => !onYou.includes(it));
+  if (!data.clients.some(c => c.key === _emSel)) {
+    const sorted = data.clients.map(c => ({ c, s: _emSummary(c, items, data.today) }))
+      .sort((a, b) => _EM_RANK[a.s.st] - _EM_RANK[b.s.st]);
+    _emSel = sorted[0].c.key;
+  }
+  const sel = data.clients.find(c => c.key === _emSel);
   const updated = new Date(_emData.generated_at * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   root.innerHTML = `
     <div class="em-toolbar">
@@ -2230,23 +2404,28 @@ function renderEmailView() {
         <button class="sort-btn ${_emFilter === "all" ? "active" : ""}" onclick="setEmailFilter('all')">Everyone</button>
         ${owners.map(id => `<button class="sort-btn ${_emFilter === id ? "active" : ""}" onclick="setEmailFilter('${id}')">${esc((_emData.people[id] || {}).name || id)}</button>`).join("")}
       </div>` : ""}
-      <span class="panel-hint">Read from Basecamp ${esc(updated)}. Dates follow the <a href="${esc(_emData.sop_url)}" target="_blank" rel="noopener">Email SOP</a>, counted back from each send.</span>
+      <span class="panel-hint">Read from Basecamp ${esc(updated)}. Dates follow the <a href="${esc(_emData.sop_url)}" target="_blank" rel="noopener">Email SOP</a>, counted back from each send. <span class="em-est">est.</span> = send date estimated from past sends.</span>
       <button class="btn btn-ghost btn-sm" onclick="loadEmailView(true)">&#8635; Re-read Basecamp</button>
     </div>
+    ${_emTiles(data, items, admin)}
+    ${_emFocus ? `<div class="em-focus">Showing: <b>${esc(_EM_FOCUS[_emFocus][0])}</b> <button class="btn btn-ghost btn-sm" onclick="setEmailFocus(null)">Show all</button></div>` : ""}
     <div class="em-top">
-      <div class="em-panel">
-        <h3>${admin ? "Needs attention" : "My email work plan"}</h3>
-        ${admin
-          ? (attention.length ? attention.map(it => _emWorkRow(it, data, true)).join("") : `<div class="attention-empty">Nothing behind. Nice.</div>`)
-          : _emWorkPlan(data, false)}
+      <div class="em-panel"><h3>${admin ? "Your move" : "My move"} <span class="em-n">${moveAll.length}</span>
+        ${_emFocus ? "" : `<span class="em-h3-sub">${_emAll ? "Everything coming up" : "Late, plus the next 7 days"}</span>`}</h3>
+        ${_emMoveTable(move, data, admin)}
+        ${hidden || (_emAll && !_emFocus) ? `<button class="btn btn-ghost btn-sm em-more" onclick="toggleEmailAll()">${_emAll ? "Show the next 7 days only" : `Show ${hidden} more coming up later`}</button>` : ""}
       </div>
-      <div class="em-panel">
-        <h3>Next 6 weeks</h3>
-        ${_emCalendar(data)}
+      <div class="em-side">
+        <div class="em-panel"><h3>Waiting on someone <span class="em-n">${wait.length}</span></h3>
+          ${admin && onYou.length ? `<div class="em-group-head">On you</div>${_emWaitTable(onYou, data)}<div class="em-group-head">On others</div>` : ""}
+          ${_emWaitTable(others, data)}</div>
+        <div class="em-panel"><h3>Next 6 weeks</h3>${_emWeeks(data)}</div>
       </div>
     </div>
-    ${admin ? `<div class="em-panel em-panel-wide"><h3>Work plan</h3>${_emWorkPlan(data, true, true)}</div>` : ""}
-    <div class="em-cards">${data.clients.map(c => _emClientCard(c, data, admin)).join("")}</div>`;
+    <div class="em-bottom">
+      <div class="em-panel"><h3>Email clients <span class="em-n">${data.clients.length}</span></h3>${_emClientTable(data, items, admin)}</div>
+      <div class="em-panel">${_emDetail(sel, data, items, admin)}</div>
+    </div>`;
 }
 
 async function loadEmailView(force) {

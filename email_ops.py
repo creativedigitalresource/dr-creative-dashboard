@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 import store, basecamp as bc
 
 EST = ZoneInfo("America/New_York")
-CACHE_KEY = "email_ops_v1"
+CACHE_KEY = "email_ops_v2"
 CACHE_TTL = 900  # 15 minutes; these lists change a few times a day at most
 
 SOP_URL = "https://app.basecamp.com/5471057/buckets/35685312/documents/10478175282"
@@ -70,7 +70,8 @@ EMAIL_CLIENTS = [
              "rule": {"type": "nth_weekday", "n": 1, "weekday": 1}, "rule_label": "1st week of the month"},
             {"key": "ty", "label": "TY Email", "match": r"\bty\b|thank you",
              "rule": {"type": "day_of_month", "day": 14}, "rule_label": "First two weeks (list posted on the 1st)",
-             "approval_lead_days": 0, "no_client_test": True},
+             "approval_lead_days": 0, "no_client_test": True,
+             "actions": {0: "Clean last month's customer list and upload it", 1: "Duplicate last month's TY email and update it"}},
         ],
         "rules": [
             "Device models, specs and prices must match exactly, in text and images",
@@ -346,6 +347,18 @@ def _target_send(todo: dict, client: dict, send_cfg, month: int | None, ref: dat
     return None, None
 
 
+def _clean_title(title: str) -> str:
+    """'[review] - December Usedletter - "A Gift" ➡️ (HDD: 11/6)' →
+    'December Usedletter: A Gift'. The phase and due date show elsewhere."""
+    t = _TAG_RE.sub(" ", title)
+    t = re.sub(r"\((?:[HP]DD|EST|REVS?)[^)]*\)", " ", t, flags=re.I)
+    t = re.sub(r"[\u2190-\u21ff\u2b00-\u2bff\u2700-\u27bf\ufe0f\U0001F300-\U0001FAFF]", " ", t)
+    t = re.sub(r"[\"\u201c\u201d]", "", t)
+    parts = [p.strip(" -:|\u2013") for p in re.split(r"\s[-\u2013|]\s", t) if p.strip(" -:|\u2013")]
+    t = ": ".join(parts[:2]) + ("" if len(parts) <= 2 else " (" + ", ".join(parts[2:]) + ")")
+    return re.sub(r"\s{2,}", " ", t).strip(" -:") or title.strip()
+
+
 def _person_names(people) -> list:
     return [p.get("name", "").split(" ")[0] for p in (people or [])]
 
@@ -406,8 +419,7 @@ def _build_campaign(todo: dict, client: dict, designer_bc_id: int, today: date) 
     if on_hold:
         status = "on_hold"
     elif phase is not None and phase < 5 and target and target < today:
-        status = "behind"
-        flags.append("Send date passed")
+        status = "send_passed"
     if _TEMPLATE_RE.search(title):
         flags.append("Template not filled in")
     if not due:
@@ -428,7 +440,7 @@ def _build_campaign(todo: dict, client: dict, designer_bc_id: int, today: date) 
         next_label, next_date = s0["title"], s0["due_on"]
         status = _status(date.fromisoformat(next_date), today)
 
-    action = _PHASE_ACTION.get(phase) if phase is not None else None
+    action = ((send_cfg or {}).get("actions") or {}).get(phase, _PHASE_ACTION.get(phase)) if phase is not None else None
     if phase == 3:
         action = ("Waiting on %s's approval" % client.get("approver_name")) if internal else "Waiting on client approval: follow up with " + client["am"]
     if phase == 2 and internal:
@@ -436,8 +448,16 @@ def _build_campaign(todo: dict, client: dict, designer_bc_id: int, today: date) 
     names = _person_names(todo.get("assignees"))
     if names and designer_bc_id not in assignee_ids and phase != 3:
         action = "With " + ", ".join(names)
+    # Who the ball is with when it isn't the designer: the client (or the
+    # internal approver) during review, or whoever the to-do is assigned to.
+    waiting_on = None
+    if phase == 3:
+        waiting_on = client.get("approver_name") if internal else "Client"
+    elif names and designer_bc_id not in assignee_ids:
+        waiting_on = ", ".join(names)
     if on_hold:
         action = "On hold"
+        waiting_on = None
     undated = not next_date and not target
     return {
         "id": todo["id"], "title": title, "url": todo.get("app_url"),
@@ -449,7 +469,10 @@ def _build_campaign(todo: dict, client: dict, designer_bc_id: int, today: date) 
         "month": month, "target_send": target.isoformat() if target else None, "target_source": target_src,
         "milestones": ms, "due_on": todo.get("due_on"),
         "next_label": next_label, "next_date": next_date, "status": status, "flags": flags,
-        "action": action, "completed": bool(todo.get("completed")),
+        "action": action, "waiting_on": waiting_on,
+        "clean_title": ("%s %s (template not filled in)" % (_MONTHS[month - 1].title(), send_cfg["label"] if send_cfg else "email")
+                        if _TEMPLATE_RE.search(title) and month else _clean_title(title)),
+        "updated_at": (todo.get("updated_at") or "")[:10] or None, "completed": bool(todo.get("completed")),
         "assignees": _person_names(todo.get("assignees")),
         "with_designer": designer_bc_id in assignee_ids,
         "unassigned": not assignee_ids,
@@ -580,7 +603,7 @@ async def compute(force: bool = False) -> dict:
                       for s in client["sends"]],
             "sends_per_month": sum(1 for s in client["sends"] if s["rule"]["type"] != "series"),
             "rules": client["rules"],
-            "missing": [k for k, v in (("Platform", client.get("esp")), ("Client brief", brief_url),
+            "missing": [k for k, v in (("Platform", client.get("esp")), ("Client brief", brief_url or client["approver"] == "internal"),
                                        ("Client rules", client["rules"])) if not v],
             "open": sorted([c for c in open_items if not c["undated"] and not c["on_hold"]],
                            key=lambda c: (c["next_date"] or "9999", c["title"])),
