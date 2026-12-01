@@ -29,12 +29,19 @@
     </header>
     <nav class="tab-nav" id="my-tab-nav" style="display:none">
       <button class="tab-btn active" data-mytab="week" onclick="switchMyTab('week')">My Week</button>
-      <button class="tab-btn" data-mytab="delegate" onclick="switchMyTab('delegate')">To Delegate</button>
-      <button class="tab-btn" data-mytab="pulse" onclick="switchMyTab('pulse')">Team Pulse</button>
-      <button class="tab-btn" data-mytab="spotlight" onclick="switchMyTab('spotlight')">Team Spotlight</button>
+      <button class="tab-btn" data-mytab="email" data-needs="email" onclick="switchMyTab('email')">Email</button>
+      <button class="tab-btn" data-mytab="delegate" data-needs="delegate" onclick="switchMyTab('delegate')">To Delegate</button>
+      <button class="tab-btn" data-mytab="pulse" data-needs="delegate" onclick="switchMyTab('pulse')">Team Pulse</button>
+      <button class="tab-btn" data-mytab="spotlight" data-needs="delegate" onclick="switchMyTab('spotlight')">Team Spotlight</button>
     </nav>
     <div class="my-page" id="my-root">
       <div class="loading-card">Loading your week…</div>
+    </div>
+    <div id="tab-email" class="tab-panel">
+      <div class="panel-header">
+        <h2>My Email Clients</h2>
+      </div>
+      <div id="email-root"><div class="loading-card">Loading…</div></div>
     </div>
     <div id="tab-delegate" class="tab-panel">
       <div class="panel-header">

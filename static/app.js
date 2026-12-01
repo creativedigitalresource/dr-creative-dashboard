@@ -1101,6 +1101,10 @@ function initTabs() {
       if (tab === "timesheets") {
         loadTimesheets();
       }
+      if (tab === "email") {
+        if (!_emData) initEmailView("email-root", "/api/email", "admin");
+        else loadEmailView(false);
+      }
     });
   });
 }
@@ -1577,6 +1581,7 @@ const _SCOPED_TAB_REFRESH = {
   unassigned: () => fetch("/api/unassigned/refresh", { method: "POST" }).then(loadUnassigned),
   mystuff: () => fetch("/api/me/refresh", { method: "POST" }).then(loadMyStuff),
   analytics: () => loadAnalytics(),
+  email: () => loadEmailView(true),
 };
 
 function triggerRefresh() {

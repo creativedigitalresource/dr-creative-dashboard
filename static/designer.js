@@ -257,8 +257,16 @@ async function loadMe() {
   }
   _me = data;
   renderMe();
-  if (_me.delegate_enabled) {
+  // The tab bar shows when there's more than My Week to switch to: the
+  // Email tab for anyone with email clients, the coverage tabs only for
+  // delegate_enabled. Each button says which grant it needs.
+  if (_me.delegate_enabled || _me.email_enabled) {
     document.getElementById("my-tab-nav").style.display = "";
+    document.querySelectorAll("#my-tab-nav [data-needs]").forEach(b => {
+      b.style.display = _me[`${b.dataset.needs}_enabled`] ? "" : "none";
+    });
+  }
+  if (_me.delegate_enabled) {
     window.__autoAssignQuery = `?as_token=${encodeURIComponent(TOKEN)}`;
     const note = document.getElementById("bc-connect-note");
     if (note) note.innerHTML = _me.basecamp_connected
@@ -298,8 +306,12 @@ function switchMyTab(tab) {
   _activeMyTab = tab;
   document.querySelectorAll("#my-tab-nav .tab-btn").forEach(b => b.classList.toggle("active", b.dataset.mytab === tab));
   document.getElementById("my-root").style.display = tab === "week" ? "" : "none";
-  ["delegate", "pulse", "spotlight", "guide"].forEach(t =>
+  ["email", "delegate", "pulse", "spotlight", "guide"].forEach(t =>
     document.getElementById(`tab-${t}`).classList.toggle("active", tab === t));
+  if (tab === "email") {
+    if (!_emData) initEmailView("email-root", `/api/my/${encodeURIComponent(TOKEN)}/email`, "designer");
+    else loadEmailView(false);
+  }
   if (tab === "delegate") loadUnassigned();
   if (tab === "pulse") loadMyPulse();
   if (tab === "spotlight") loadTeamSpotlight();
@@ -328,6 +340,7 @@ function renderMyPulse() {
 // whatever's actually on screen, not always "My Week" regardless of which
 // delegate-coverage tab is open.
 const _SCOPED_MY_REFRESH = {
+  email: () => loadEmailView(true),
   delegate: () => fetch("/api/unassigned/refresh", { method: "POST" }).then(loadUnassigned),
   pulse: () => loadMyPulse(),
   spotlight: () => loadTeamSpotlight(),

@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-import store, basecamp as bc, everhour as eh
+import store, basecamp as bc, everhour as eh, email_ops
 from parsers import CATEGORIES, CATEGORY_TIMELINE, categorize_todo, parse_est
 
 _cached_data: dict = {}
@@ -1978,11 +1978,36 @@ async def api_my(token: str):
             "estimate_guide": _compute_estimate_guide(d["bc_id"]),
             "qa_enabled": d["bc_id"] in QA_ENABLED_BC_IDS,
             "delegate_enabled": d["bc_id"] in DELEGATE_ENABLED_BC_IDS,
+            "email_enabled": email_ops.designer_has_clients(d["bc_id"]),
             "basecamp_connected": d["bc_id"] in DELEGATE_ENABLED_BC_IDS and bc.has_user_login(d["bc_id"]),
             "last_updated": max(
                 _cached_data.get("last_updated") or 0,
                 _cached_data.get("designer_last_updated", {}).get(str(d["bc_id"])) or 0,
             )}
+
+
+def _email_people() -> dict:
+    return {str(d["bc_id"]): {"name": d["name"], "color": d["color"], "avatar": d.get("avatar")}
+            for d in DESIGNERS}
+
+
+# Email clients (2026-12-01) — campaign tracking against the Email SOP.
+# Read-only; see email_ops.py. Cached 15 min; ?refresh=1 forces a re-read.
+@app.get("/api/email")
+async def api_email(refresh: int = 0):
+    data = await email_ops.compute(force=bool(refresh))
+    return {**data, "people": _email_people()}
+
+
+@app.get("/api/my/{token}/email")
+async def api_my_email(token: str, refresh: int = 0):
+    if not store.resolve_designer_token(token):
+        return Response(status_code=404)
+    d = _designer_for_token(token)
+    if not d:
+        return {"warming": True}
+    data = await email_ops.compute(force=bool(refresh))
+    return {**email_ops.for_designer(data, d["bc_id"]), "people": _email_people()}
 
 
 @app.post("/api/my/{token}/refresh")

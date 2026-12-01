@@ -48,6 +48,7 @@
         <button class="tab-btn" data-tab="unassigned">To Delegate</button>
         <button class="tab-btn" data-tab="mystuff">My Stuff</button>
         <button class="tab-btn" data-tab="priorities">Priorities</button>
+        <button class="tab-btn" data-tab="email">Email</button>
         <!-- QA Checklists tab sunset 2026-11-24 per Richard — panel and
              code kept below, just no nav entry. -->
         <button class="tab-btn" data-tab="timesheets">Timesheets</button>
@@ -224,6 +225,15 @@
       <!-- Timesheets — read-only daily logged-hours check, straight from
            Everhour's own time records (never disagrees with Everhour's
            own Team Timesheet page since it's the same underlying data). -->
+      <!-- Email clients (2026-12-01): campaign tracking against the Email SOP.
+           Rendered by shared.js renderEmailView, same as each designer's Email tab. -->
+      <div id="tab-email" class="tab-panel">
+        <div class="panel-header">
+          <h2>Email Clients</h2>
+        </div>
+        <div id="email-root"><div class="loading-card">Loading…</div></div>
+      </div>
+
       <div id="tab-timesheets" class="tab-panel">
         <div class="panel-header">
           <h2>Timesheets</h2>

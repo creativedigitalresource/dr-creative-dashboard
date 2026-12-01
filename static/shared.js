@@ -2009,3 +2009,262 @@ function _updateHeaderHeightVar() {
   document.documentElement.style.setProperty("--header-height", header.getBoundingClientRect().height + "px");
 }
 window.addEventListener("resize", _updateHeaderHeightVar);
+
+// ---------------------------------------------------------------------------
+// Email clients (2026-12-01) — one renderer for the manager's Email tab
+// (mode "admin": every client, designer filter, needs-attention + calendar)
+// and a designer's own Email tab (mode "designer": their clients only, with
+// a work plan up top). Data comes from email_ops.py via /api/email or
+// /api/my/{token}/email; nothing here writes to Basecamp.
+// ---------------------------------------------------------------------------
+const _EM_MONTHS = ["January", "February", "March", "April", "May", "June", "July",
+  "August", "September", "October", "November", "December"];
+const _EM_STATUS = {
+  behind: ["Behind", "em-st-behind"], missing: ["Missing", "em-st-behind"],
+  due_soon: ["Due soon", "em-st-soon"], on_track: ["On track", "em-st-ok"],
+  upcoming: ["Upcoming", "em-st-muted"], no_dates: ["No dates", "em-st-muted"],
+  on_hold: ["On hold", "em-st-muted"],
+};
+const _EM_PHASES = ["Plan", "Copy & design", "Internal review", "Client review", "Approved", "Scheduled", "Report"];
+let _emData = null, _emMode = "admin", _emFilter = "all", _emRootId = null, _emUrl = null;
+
+function _emDate(iso) {
+  if (!iso) return "";
+  const d = new Date(iso + "T12:00:00");
+  return d.toLocaleDateString("en-US", { weekday: "short", month: "numeric", day: "numeric" });
+}
+
+function _emStatusPill(status) {
+  const [label, cls] = _EM_STATUS[status] || [status, "em-st-muted"];
+  return `<span class="em-status ${cls}">${esc(label)}</span>`;
+}
+
+function _emPhaseBar(phase) {
+  if (phase === null || phase === undefined) return "";
+  return `<span class="em-phase" title="${esc(_EM_PHASES[phase])}">${_EM_PHASES.map((_, i) =>
+    `<i class="${i < phase ? "done" : i === phase ? "now" : ""}"></i>`).join("")}</span>
+    <span class="em-phase-label">${esc(_EM_PHASES[phase])}</span>`;
+}
+
+function _emPerson(data, bcId) {
+  const p = (data.people || {})[String(bcId)];
+  if (!p) return "";
+  return `<span class="em-person" style="--c:${esc(p.color)}">${p.avatar ? `<img src="${esc(p.avatar)}" alt="">` : ""}${esc(p.name)}</span>`;
+}
+
+// Everything that needs doing, one row each: each open to-do's next SOP
+// milestone, plus sends the cadence says are coming that have no to-do yet.
+function _emWorkItems(data) {
+  const today = data.today;
+  const in14 = new Date(today + "T12:00:00"); in14.setDate(in14.getDate() + 14);
+  const horizon = in14.toISOString().slice(0, 10);
+  const items = [];
+  data.clients.forEach(c => {
+    c.open.forEach(o => {
+      if (!o.next_date) return;
+      items.push({
+        date: o.next_date, client: c, status: o.status, url: o.url, title: o.title,
+        text: o.action || o.next_label, sub: o.action && o.next_label ? `${o.next_label} ${_emDate(o.next_date)}` : "",
+        flags: o.flags, phase: o.phase,
+      });
+    });
+    c.expected.forEach(e => {
+      if (e.series) return;
+      const month = _EM_MONTHS[(e.month || 1) - 1];
+      if (e.status === "missing") {
+        items.push({
+          date: e.milestones.design, client: c, status: "behind", url: c.project_url,
+          title: `${month} ${e.label}`, text: `No ${month} ${e.label} to-do yet: create it or ask ${c.am}`,
+          sub: `Send ${_emDate(e.date)}${e.estimated ? " (estimated)" : ""}`, flags: [],
+        });
+      } else if (e.status === "not_started" && e.milestones.start <= horizon) {
+        items.push({
+          date: e.milestones.start, client: c, status: "upcoming", url: c.project_url,
+          title: `${month} ${e.label}`, text: `Start the ${month} ${e.label}`,
+          sub: `Copy + design due ${_emDate(e.milestones.design)}, send ${_emDate(e.date)}${e.estimated ? " (estimated)" : ""}`, flags: [],
+        });
+      }
+    });
+  });
+  return items.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function _emWorkRow(it, data, showDesigner) {
+  return `<div class="em-work-row">
+    <div class="em-work-date">${esc(_emDate(it.date))}</div>
+    <div class="em-work-main">
+      <div class="em-work-text">${esc(it.text)}</div>
+      <div class="em-work-sub"><b>${esc(it.client.name)}</b> &middot;
+        <a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(truncate(it.title, 80))}</a>
+        ${it.sub ? ` &middot; ${esc(it.sub)}` : ""}</div>
+      ${it.flags && it.flags.length ? `<div class="em-flags">${it.flags.map(f => `<span class="em-flag">${esc(f)}</span>`).join("")}</div>` : ""}
+    </div>
+    ${showDesigner ? _emPerson(data, it.client.designer_bc_id) : ""}
+    ${_emStatusPill(it.status)}
+  </div>`;
+}
+
+function _emWorkPlan(data, showDesigner, skipOverdue) {
+  // Admin passes skipOverdue: those rows already sit under Needs attention.
+  const items = _emWorkItems(data).filter(it => !skipOverdue || it.date >= data.today);
+  if (!items.length) return `<div class="attention-empty">Nothing to do on email right now.</div>`;
+  const today = new Date(data.today + "T12:00:00");
+  const endWeek = new Date(today); endWeek.setDate(today.getDate() + (7 - today.getDay()) % 7);
+  const endNext = new Date(endWeek); endNext.setDate(endWeek.getDate() + 7);
+  const iso = d => d.toISOString().slice(0, 10);
+  const groups = [
+    ["Overdue", it => it.date < data.today],
+    ["This week", it => it.date >= data.today && it.date <= iso(endWeek)],
+    ["Next week", it => it.date > iso(endWeek) && it.date <= iso(endNext)],
+    ["Later", it => it.date > iso(endNext)],
+  ];
+  return groups.map(([label, fn]) => {
+    const rows = items.filter(fn);
+    if (!rows.length) return "";
+    return `<div class="em-work-group"><div class="em-group-head">${label} <span>${rows.length}</span></div>
+      ${rows.map(it => _emWorkRow(it, data, showDesigner)).join("")}</div>`;
+  }).join("");
+}
+
+// Next ~6 weeks of sends, approvals and reports across the clients shown.
+function _emCalendar(data) {
+  const end = new Date(data.today + "T12:00:00"); end.setDate(end.getDate() + 45);
+  const endIso = end.toISOString().slice(0, 10);
+  const ev = [];
+  const push = (date, c, kind, label, url, extra) => {
+    if (date && date >= data.today && date <= endIso) ev.push({ date, c, kind, label, url, extra });
+  };
+  data.clients.forEach(c => {
+    c.open.forEach(o => {
+      if (o.kind !== "campaign" || !o.milestones) return;
+      const name = o.send_label || "Email";
+      if (o.phase !== null && o.phase < 4) push(o.milestones.approval, c, "Approval", name, o.url);
+      if (o.phase !== null && o.phase < 6) push(o.milestones.send, c, "Send", name, o.url, o.target_source === "cadence" ? "estimated" : "");
+      if (o.phase === 6) push(o.next_date, c, "Report", name, o.url);
+    });
+    c.expected.forEach(e => {
+      if (e.status === "linked" || e.status === "done") return;
+      push(e.date, c, "Send", e.label, c.project_url, e.series ? "" : (e.status === "missing" ? "no to-do" : "planned"));
+    });
+  });
+  if (!ev.length) return `<div class="attention-empty">Nothing on the calendar in the next 6 weeks.</div>`;
+  ev.sort((a, b) => a.date.localeCompare(b.date) || a.kind.localeCompare(b.kind));
+  return `<div class="em-cal">${ev.map(e => `<div class="em-cal-row em-cal-${e.kind.toLowerCase()}">
+    <span class="em-cal-date">${esc(_emDate(e.date))}</span>
+    <span class="em-cal-kind">${esc(e.kind)}</span>
+    <span class="em-cal-what"><b>${esc(e.c.name)}</b> &middot; <a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.label)}</a>
+      ${e.extra ? `<em>${esc(e.extra)}</em>` : ""}</span>
+  </div>`).join("")}</div>`;
+}
+
+function _emClientCard(c, data, showDesigner) {
+  const approval = c.approver === "internal"
+    ? `${esc(c.approver_name || "AM")} approves (internal)`
+    : `Client approves, ${c.approval_lead_days} days before send`;
+  const upcoming = c.expected.filter(e => !e.series && e.status !== "linked" && e.status !== "done")
+    .sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4);
+  const series = c.expected.filter(e => e.series);
+  return `<div class="em-card">
+    <div class="em-card-head">
+      <div>
+        <div class="em-card-name"><a href="${esc(c.project_url)}" target="_blank" rel="noopener">${esc(c.name)}</a></div>
+        <div class="em-card-meta">AM ${esc(c.am)} &middot; ${esc(c.esp || "Platform not documented")} &middot; ${approval}</div>
+      </div>
+      ${showDesigner ? _emPerson(data, c.designer_bc_id) : ""}
+    </div>
+    <div class="em-sends">${c.sends.map(s => `<div class="em-send"><b>${esc(s.label)}</b>
+      <span${s.estimated ? ` class="em-est" title="Not in the brief: estimated from past sends"` : ""}>${esc(s.rule_label)}</span></div>`).join("")}</div>
+    ${c.missing.length ? `<div class="em-flags">${c.missing.map(m => `<span class="em-flag">Missing: ${esc(m)}</span>`).join("")}</div>` : ""}
+    ${c.rules.length || c.brief_url ? `<details class="em-rules"><summary>Client rules${c.brief_url ? "" : ""}</summary>
+      <ul>${c.rules.map(r => `<li>${esc(r)}</li>`).join("")}</ul>
+      ${c.brief_url ? `<a href="${esc(c.brief_url)}" target="_blank" rel="noopener">Open the full client brief</a>` : ""}
+    </details>` : ""}
+    <div class="em-section-label">In progress</div>
+    ${c.open.length ? c.open.map(o => `<div class="em-camp">
+      <div class="em-camp-top">
+        <a href="${esc(o.url)}" target="_blank" rel="noopener" class="em-camp-title">${esc(truncate(o.title, 90))}</a>
+        ${_emStatusPill(o.status)}
+      </div>
+      <div class="em-camp-bottom">
+        ${_emPhaseBar(o.phase)}
+        ${o.next_label ? `<span class="em-next">${esc(o.next_label)}: <b>${esc(_emDate(o.next_date))}</b></span>` : ""}
+        ${o.target_send && o.kind === "campaign" ? `<span class="em-next">Send ${esc(_emDate(o.target_send))}${o.target_source === "cadence" ? " (est.)" : ""}</span>` : ""}
+        ${o.assignees.length ? `<span class="em-next">With ${esc(o.assignees.join(", "))}</span>` : `<span class="em-next em-warn">Unassigned</span>`}
+      </div>
+      ${o.flags.length ? `<div class="em-flags">${o.flags.map(f => `<span class="em-flag">${esc(f)}</span>`).join("")}</div>` : ""}
+    </div>`).join("") : `<div class="attention-empty">No open email to-dos.</div>`}
+    ${upcoming.length ? `<div class="em-section-label">Coming up</div>${upcoming.map(e => `<div class="em-up">
+      <span>${esc(_EM_MONTHS[e.month - 1])} ${esc(e.label)}</span>
+      <span class="em-next">Send ${esc(_emDate(e.date))}${e.estimated ? " (est.)" : ""} &middot; start by ${esc(_emDate(e.milestones.start))}</span>
+      ${e.status === "missing" ? _emStatusPill("missing") : ""}
+    </div>`).join("")}` : ""}
+    ${series.length ? `<div class="em-section-label">Drip schedule</div><div class="em-next">${series.map(e => esc(_emDate(e.date))).join(" &middot; ")}</div>` : ""}
+    ${c.parked.length ? `<details class="em-parked"><summary>${c.parked.length} undated or on-hold to-do${c.parked.length === 1 ? "" : "s"}</summary>
+      <ul>${c.parked.map(p => `<li><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(truncate(p.title, 90))}</a>${p.on_hold ? " <em>on hold</em>" : ""}</li>`).join("")}</ul>
+    </details>` : ""}
+  </div>`;
+}
+
+function setEmailFilter(key) {
+  _emFilter = key;
+  renderEmailView();
+}
+
+function renderEmailView() {
+  const root = document.getElementById(_emRootId);
+  if (!root || !_emData) return;
+  const admin = _emMode === "admin";
+  const data = admin && _emFilter !== "all"
+    ? { ..._emData, clients: _emData.clients.filter(c => String(c.designer_bc_id) === _emFilter) }
+    : _emData;
+  if (!data.clients.length) {
+    root.innerHTML = `<div class="loading-card">No email clients assigned.</div>`;
+    return;
+  }
+  const owners = [...new Set(_emData.clients.map(c => String(c.designer_bc_id)))];
+  const attention = _emWorkItems(data).filter(it => it.status === "behind");
+  const updated = new Date(_emData.generated_at * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  root.innerHTML = `
+    <div class="em-toolbar">
+      ${admin ? `<div class="pulse-sort">
+        <button class="sort-btn ${_emFilter === "all" ? "active" : ""}" onclick="setEmailFilter('all')">Everyone</button>
+        ${owners.map(id => `<button class="sort-btn ${_emFilter === id ? "active" : ""}" onclick="setEmailFilter('${id}')">${esc((_emData.people[id] || {}).name || id)}</button>`).join("")}
+      </div>` : ""}
+      <span class="panel-hint">Read from Basecamp ${esc(updated)}. Dates follow the <a href="${esc(_emData.sop_url)}" target="_blank" rel="noopener">Email SOP</a>, counted back from each send.</span>
+      <button class="btn btn-ghost btn-sm" onclick="loadEmailView(true)">&#8635; Re-read Basecamp</button>
+    </div>
+    <div class="em-top">
+      <div class="em-panel">
+        <h3>${admin ? "Needs attention" : "My email work plan"}</h3>
+        ${admin
+          ? (attention.length ? attention.map(it => _emWorkRow(it, data, true)).join("") : `<div class="attention-empty">Nothing behind. Nice.</div>`)
+          : _emWorkPlan(data, false)}
+      </div>
+      <div class="em-panel">
+        <h3>Next 6 weeks</h3>
+        ${_emCalendar(data)}
+      </div>
+    </div>
+    ${admin ? `<div class="em-panel em-panel-wide"><h3>Work plan</h3>${_emWorkPlan(data, true, true)}</div>` : ""}
+    <div class="em-cards">${data.clients.map(c => _emClientCard(c, data, admin)).join("")}</div>`;
+}
+
+async function loadEmailView(force) {
+  const root = document.getElementById(_emRootId);
+  if (!root) return;
+  if (!_emData || force) root.innerHTML = `<div class="loading-card">Reading email to-dos from Basecamp…</div>`;
+  try {
+    const r = await fetch(_emUrl + (force ? (_emUrl.includes("?") ? "&" : "?") + "refresh=1" : ""));
+    const data = await r.json();
+    if (data.warming) { setTimeout(() => loadEmailView(false), 10000); return; }
+    _emData = data;
+    renderEmailView();
+  } catch (e) {
+    root.innerHTML = `<div class="loading-card">Couldn't read the email to-dos. Try Re-read Basecamp.</div>`;
+  }
+}
+
+function initEmailView(rootId, url, mode) {
+  _emRootId = rootId; _emUrl = url; _emMode = mode;
+  loadEmailView(false);
+}
