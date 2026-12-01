@@ -2398,6 +2398,9 @@ function renderEmailView() {
     _emSel = sorted[0].c.key;
   }
   const sel = data.clients.find(c => c.key === _emSel);
+  // The admin's Your move list runs long, so Next 6 weeks fills the space
+  // under Waiting; designers' lists are short, so it sits under the client table.
+  const weeks = `<div class="em-panel"><h3>Next 6 weeks</h3>${_emWeeks(data)}</div>`;
   const updated = new Date(_emData.generated_at * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   root.innerHTML = `
     <div class="em-toolbar">
@@ -2416,14 +2419,17 @@ function renderEmailView() {
         ${_emMoveTable(move, data, admin)}
         ${hidden || (_emAll && !_emFocus) ? `<button class="btn btn-ghost btn-sm em-more" onclick="toggleEmailAll()">${_emAll ? "Show the next 7 days only" : `Show ${hidden} more coming up later`}</button>` : ""}
       </div>
-      <div class="em-panel"><h3>Waiting on someone <span class="em-n">${wait.length}</span></h3>
-        ${admin && onYou.length ? `<div class="em-group-head">On you</div>${_emWaitTable(onYou, data)}<div class="em-group-head">On others</div>` : ""}
-        ${_emWaitTable(others, data)}</div>
+      <div class="em-side">
+        <div class="em-panel"><h3>Waiting on someone <span class="em-n">${wait.length}</span></h3>
+          ${admin && onYou.length ? `<div class="em-group-head">On you</div>${_emWaitTable(onYou, data)}<div class="em-group-head">On others</div>` : ""}
+          ${_emWaitTable(others, data)}</div>
+        ${admin ? weeks : ""}
+      </div>
     </div>
     <div class="em-bottom">
       <div class="em-side">
         <div class="em-panel"><h3>Email clients <span class="em-n">${data.clients.length}</span></h3>${_emClientTable(data, items, admin)}</div>
-        <div class="em-panel"><h3>Next 6 weeks</h3>${_emWeeks(data)}</div>
+        ${admin ? "" : weeks}
       </div>
       <div class="em-panel em-detail-panel">${_emDetail(sel, data, items, admin)}</div>
     </div>`;
