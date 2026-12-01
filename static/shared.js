@@ -2136,7 +2136,7 @@ function _emTaskCell(it) {
 
 function _emMoveTable(items, data, admin) {
   if (!items.length) return `<div class="attention-empty">Nothing here. Nice.</div>`;
-  return `<table class="em-table"><thead><tr><th>Date</th><th>Task</th><th>Client</th>${admin ? "<th>Owner</th>" : ""}<th>Due</th></tr></thead>
+  return `<table class="em-table"><thead><tr><th class="em-c-date">Date</th><th>Task</th><th class="em-c-client">Client</th>${admin ? `<th class="em-c-owner">Owner</th>` : ""}<th class="em-c-due">Due</th></tr></thead>
     <tbody>${items.map(it => `<tr class="em-row-${esc(it.st)}">
       <td class="em-td-date" data-l="Date">${esc(_emShort(it.date))}</td>
       <td class="em-td-task">${_emTaskCell(it)}</td>
@@ -2153,7 +2153,7 @@ function _emWaitReason(it) {
 
 function _emWaitTable(items, data) {
   if (!items.length) return `<div class="attention-empty">Nothing waiting.</div>`;
-  return `<table class="em-table"><thead><tr><th>Date</th><th>Task</th><th>Waiting on</th><th>Due</th></tr></thead>
+  return `<table class="em-table"><thead><tr><th class="em-c-date">Date</th><th>Task</th><th class="em-c-client">Waiting on</th><th class="em-c-due">Due</th></tr></thead>
     <tbody>${items.map(it => {
       const touched = it.o && it.o.updated_at ? `Last updated ${_emShort(it.o.updated_at)}` : "";
       return `<tr class="em-row-${it.st === "late" ? "late" : "waiting"}">
@@ -2215,7 +2215,7 @@ function _emWeeks(data) {
       </div>`).join("") : `<div class="em-task-sub">Nothing this week.</div>`}</td></tr>`);
     }
   }
-  return `<table class="em-table em-weeks"><thead><tr><th>Week of</th><th>Sends</th><th>Approvals</th><th>Reports</th></tr></thead>
+  return `<table class="em-table em-weeks"><thead><tr><th class="em-c-week">Week of</th><th>Sends</th><th>Approvals</th><th>Reports</th></tr></thead>
     <tbody>${rows.join("")}</tbody></table>
     <div class="em-task-sub em-hint">Click a week to see what's in it.</div>`;
 }
@@ -2248,12 +2248,12 @@ function _emSummary(c, items, today) {
 function _emClientTable(data, items, admin) {
   const rows = data.clients.map(c => ({ c, s: _emSummary(c, items, data.today) }))
     .sort((a, b) => _EM_RANK[a.s.st] - _EM_RANK[b.s.st] || ((a.s.next || {}).date || "9").localeCompare((b.s.next || {}).date || "9"));
-  return `<table class="em-table em-clients"><thead><tr><th>Client</th>${admin ? "<th>Owner</th>" : ""}<th>Current step</th><th>Status</th><th>Next action</th><th>Next send</th></tr></thead>
+  return `<table class="em-table em-clients"><thead><tr><th class="em-c-client">Client</th>${admin ? `<th class="em-c-owner">Owner</th>` : ""}<th class="em-c-step">Current step</th><th class="em-c-status">Status</th><th>Next action</th><th class="em-c-send">Next send</th></tr></thead>
     <tbody>${rows.map(({ c, s }) => {
       const step = s.camp ? _EM_PHASE_STEP[s.camp.phase] : null;
       const stepLabel = step === null ? "" : step === 3 ? (c.approver === "internal" ? `${c.approver_name} OK` : "Client OK") : _EM_STEPS[step];
       return `<tr class="em-row-${esc(s.st)} ${_emSel === c.key ? "selected" : ""}" onclick="selectEmailClient('${esc(c.key)}')">
-        <td class="em-td-client"><b>${esc(c.name)}</b></td>
+        <td class="em-td-client"><b>${esc(c.name)}</b>${_emSel === c.key ? ` <span class="em-sel-arrow" title="Shown in the panel">&#9654;</span>` : ""}</td>
         ${admin ? `<td data-l="Owner">${_emPerson(data, c.designer_bc_id)}</td>` : ""}
         <td data-l="Step">${step === null ? `<span class="em-zero">&ndash;</span>` : `<span class="em-step-num">${step + 1}</span> ${esc(stepLabel)}`}</td>
         <td data-l="Status">${_emPill(s.st)}</td>
@@ -2277,6 +2277,7 @@ function _emDetail(c, data, items, admin) {
   const series = c.expected.filter(e => e.series);
   const templates = c.parked.filter(p => !p.on_hold).length;
   return `<div class="em-detail" id="em-detail">
+    <div class="em-sel-label">Selected client${data.clients.length > 1 ? ": click any row in Email clients to switch" : ""}</div>
     <div class="em-detail-head">
       <div>
         <h3><a href="${esc(c.project_url)}" target="_blank" rel="noopener">${esc(c.name)} &#8599;</a></h3>
@@ -2415,16 +2416,16 @@ function renderEmailView() {
         ${_emMoveTable(move, data, admin)}
         ${hidden || (_emAll && !_emFocus) ? `<button class="btn btn-ghost btn-sm em-more" onclick="toggleEmailAll()">${_emAll ? "Show the next 7 days only" : `Show ${hidden} more coming up later`}</button>` : ""}
       </div>
-      <div class="em-side">
-        <div class="em-panel"><h3>Waiting on someone <span class="em-n">${wait.length}</span></h3>
-          ${admin && onYou.length ? `<div class="em-group-head">On you</div>${_emWaitTable(onYou, data)}<div class="em-group-head">On others</div>` : ""}
-          ${_emWaitTable(others, data)}</div>
-        <div class="em-panel"><h3>Next 6 weeks</h3>${_emWeeks(data)}</div>
-      </div>
+      <div class="em-panel"><h3>Waiting on someone <span class="em-n">${wait.length}</span></h3>
+        ${admin && onYou.length ? `<div class="em-group-head">On you</div>${_emWaitTable(onYou, data)}<div class="em-group-head">On others</div>` : ""}
+        ${_emWaitTable(others, data)}</div>
     </div>
     <div class="em-bottom">
-      <div class="em-panel"><h3>Email clients <span class="em-n">${data.clients.length}</span></h3>${_emClientTable(data, items, admin)}</div>
-      <div class="em-panel">${_emDetail(sel, data, items, admin)}</div>
+      <div class="em-side">
+        <div class="em-panel"><h3>Email clients <span class="em-n">${data.clients.length}</span></h3>${_emClientTable(data, items, admin)}</div>
+        <div class="em-panel"><h3>Next 6 weeks</h3>${_emWeeks(data)}</div>
+      </div>
+      <div class="em-panel em-detail-panel">${_emDetail(sel, data, items, admin)}</div>
     </div>`;
 }
 
