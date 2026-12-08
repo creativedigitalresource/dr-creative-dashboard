@@ -75,14 +75,47 @@ def _resolve_comment_date(m, said_on: date) -> date | None:
         return None
 
 
+# How far a deadline may sit before the thread's latest comment and still
+# be current. Past that, the conversation has moved on without it.
+HDD_GRACE_DAYS = 2
+
+
+def latest_comment_date(comments: list[dict]) -> date | None:
+    days = []
+    for c in comments:
+        try:
+            days.append(date.fromisoformat((c.get("created_at") or "")[:10]))
+        except ValueError:
+            pass
+    return max(days) if days else None
+
+
+def hdd_is_current(hdd: str | None, comments: list[dict]) -> bool:
+    """A stated HDD is only the due date while the thread hasn't moved past
+    it: it must land on or after the latest comment (give or take
+    HDD_GRACE_DAYS). An HDD from an old comment, followed by weeks of
+    later activity, belonged to work that's already been done
+    (Richard, 2026-12-08)."""
+    if not hdd:
+        return False
+    latest = latest_comment_date(comments)
+    return latest is None or date.fromisoformat(hdd) >= latest - timedelta(days=HDD_GRACE_DAYS)
+
+
 def parse_comment_due(comments: list[dict]) -> tuple[str | None, dict | None]:
-    """Newest deadline set in a comment thread, read in context.
+    """Newest deadline set in a comment thread, read in context, and only
+    if it's still current (see hdd_is_current).
 
     Walks newest-first so a renegotiated date beats the original. A date
     counts only when deadline language sits right before it, the sentence
     isn't about a send, a meeting or time off, it doesn't sit inside a
     quoted task title, and it isn't already in the past on the day the
     comment was written (nobody sets a deadline for last week)."""
+    hdd, comment = _newest_comment_due(comments)
+    return (hdd, comment) if hdd_is_current(hdd, comments) else (None, None)
+
+
+def _newest_comment_due(comments: list[dict]) -> tuple[str | None, dict | None]:
     for comment in reversed(comments):
         text = strip_html(comment.get("content", ""))
         try:
@@ -253,6 +286,8 @@ def parse_todo_fields(title: str, comments: list[dict]) -> dict:
     hdd_source = "comment" if hdd else None
     if hdd is None:
         hdd = parse_hdd(combined_title)
+        if not hdd_is_current(hdd, comments):
+            hdd = None
         hdd_source = "title" if hdd else None
 
     # Comments arrive oldest-first; walk newest-first so a renegotiated

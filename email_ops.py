@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import store, basecamp as bc
-from parsers import parse_comment_due, parse_hdd
+from parsers import parse_comment_due, parse_hdd, hdd_is_current
 
 EST = ZoneInfo("America/New_York")
 CACHE_KEY = "email_ops_v3"
@@ -406,6 +406,8 @@ def _build_campaign(todo: dict, client: dict, designer_bc_id: int, today: date) 
         due_src = "comment" if due_iso else None
         if not due_iso:
             due_iso = parse_hdd(title)
+            if not hdd_is_current(due_iso, todo.get("_comments") or []):
+                due_iso = None
             due_src = "title" if due_iso else None
     # A comment or title date long past belonged to an earlier phase (the
     # copy deadline on a to-do that's now in [REPORT]), not to today's work
