@@ -1,5 +1,5 @@
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 
 def strip_html(text: str) -> str:
@@ -25,6 +25,82 @@ def parse_date_field(label: str, text: str, year: int | None = None) -> str | No
 
 def parse_hdd(text: str) -> str | None:
     return parse_date_field("HDD", text)
+
+
+# Deadline language in a comment. A date only counts as this to-do's due
+# date when one of these sits right before it — "HDD: 12/15", "due Friday",
+# "deadline is Dec 15th", "by EOD 12/10". A bare date anywhere in a comment
+# is usually something else (a send date, a call, a quoted task title).
+_DEADLINE_KW = (r"(?:\bHDD\b|hard due date|due\s+date|\bdue\b(?!\s+to\b)(?:\s+(?:on|by))?|deadline"
+                r"|\bby\s+(?:eod|end of day|cob)\b|\beod\b|end of day|needed by|need (?:it|this) by)")
+_MONTHS = {m: i + 1 for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
+_WEEKDAYS = {d: i for i, d in enumerate(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])}
+_DATE_TOKEN = (r"(?P<num>\d{1,2})/(?P<day>\d{1,2})(?:/\d{2,4})?"
+               r"|(?P<mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?P<mday>\d{1,2})(?:st|nd|rd|th)?"
+               r"|(?P<wd>mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:rs?|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)"
+               r"|(?P<rel>today|tomorrow)")
+_DEADLINE_RE = re.compile(
+    # deadline word, up to 4 short filler words ("is", "for copy is", "now
+    # set to"), then the date
+    rf"(?P<kw>{_DEADLINE_KW})(?:[\s:,\-–]+[a-z']+){{0,4}}?[\s:,\-–]+(?:{_DATE_TOKEN})\b",
+    re.IGNORECASE)
+# A clause like these is about something other than this to-do's deadline:
+# a send/launch date, a meeting, time off, or a quoted task title.
+_NOT_A_DEADLINE = re.compile(
+    r"\b(?:sent|sending|send date|scheduled|go(?:es)? live|launch|meeting|call|zoom|join|webinar"
+    r"|out of (?:the )?office|ooo|off on|vacation|pto|holiday hours)\b|➡|\[[A-Z][A-Z /&-]+\]",
+    re.IGNORECASE)
+
+
+def _resolve_comment_date(m, said_on: date) -> date | None:
+    """Turn a matched date token into a real date, read relative to the day
+    the comment was written: 'Friday' is the next Friday after that day, and
+    '1/5' written in December is next January."""
+    try:
+        if m.group("rel"):
+            return said_on + timedelta(days=1 if m.group("rel").lower() == "tomorrow" else 0)
+        if m.group("wd"):
+            ahead = (_WEEKDAYS[m.group("wd").lower()[:3]] - said_on.weekday()) % 7
+            return said_on + timedelta(days=ahead)
+        if m.group("num"):
+            month, day = int(m.group("num")), int(m.group("day"))
+        else:
+            month, day = _MONTHS[m.group("mon").lower()[:3]], int(m.group("mday"))
+        d = date(said_on.year, month, day)
+        if (d - said_on).days < -60:
+            d = date(said_on.year + 1, month, day)
+        return d
+    except (ValueError, KeyError):
+        return None
+
+
+def parse_comment_due(comments: list[dict]) -> tuple[str | None, dict | None]:
+    """Newest deadline set in a comment thread, read in context.
+
+    Walks newest-first so a renegotiated date beats the original. A date
+    counts only when deadline language sits right before it, the sentence
+    isn't about a send, a meeting or time off, it doesn't sit inside a
+    quoted task title, and it isn't already in the past on the day the
+    comment was written (nobody sets a deadline for last week)."""
+    for comment in reversed(comments):
+        text = strip_html(comment.get("content", ""))
+        try:
+            said_on = date.fromisoformat((comment.get("created_at") or "")[:10])
+        except ValueError:
+            said_on = date.today()
+        for sentence in re.split(r"(?<=[.!?])\s+|\n", text):
+            for m in _DEADLINE_RE.finditer(sentence):
+                # Context is the clause the date sits in: back to the last
+                # comma/semicolon, at most 40 characters
+                start = max(m.start() - 40, sentence.rfind(",", 0, m.start()) + 1,
+                            sentence.rfind(";", 0, m.start()) + 1, 0)
+                if _NOT_A_DEADLINE.search(sentence[start:m.end()]):
+                    continue
+                d = _resolve_comment_date(m, said_on)
+                if d and d >= said_on - timedelta(days=1):
+                    return d.isoformat(), comment
+    return None, None
 
 
 def parse_pdd(text: str) -> str | None:
@@ -167,14 +243,21 @@ def parse_todo_fields(title: str, comments: list[dict]) -> dict:
     combined_title = strip_html(title)
 
     pdd = parse_pdd(combined_title)
-    hdd = parse_hdd(combined_title)
     est = parse_est(combined_title)
-    hdd_source = "title" if hdd else None
+
+    # HDD: a deadline set in the comment thread beats the title, because
+    # that's where dates get renegotiated after the to-do is written. Any
+    # author counts; parse_comment_due reads each date in context so a send
+    # date, a meeting or a quoted task title doesn't become a deadline.
+    hdd, _ = parse_comment_due(comments)
+    hdd_source = "comment" if hdd else None
+    if hdd is None:
+        hdd = parse_hdd(combined_title)
+        hdd_source = "title" if hdd else None
 
     # Comments arrive oldest-first; walk newest-first so a renegotiated
-    # deadline beats the original one. Only manager comments carry
-    # EST/HDD/PDD — designers quoting other task titles must not
-    # become deadlines.
+    # value beats the original one. Only manager comments carry EST/PDD —
+    # designers quoting other task titles must not become estimates.
     for comment in reversed(comments):
         creator = (comment.get("creator") or {}).get("name", "").lower()
         if not any(n in creator for n in MANAGER_NAMES):
@@ -182,10 +265,6 @@ def parse_todo_fields(title: str, comments: list[dict]) -> dict:
         text = strip_html(comment.get("content", ""))
         if est is None:
             est = parse_est(text)
-        if hdd is None:
-            hdd = parse_hdd(text)
-            if hdd:
-                hdd_source = "comment"
         if pdd is None:
             pdd = parse_pdd(text)
 

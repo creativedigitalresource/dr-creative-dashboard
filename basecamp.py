@@ -204,13 +204,23 @@ async def _get_all_reports_assigned(person_id: str | int, max_pages: int = 2) ->
     return results
 
 
-async def get_comments(bucket_id: str, todo_id: str) -> list:
-    data = await _get(f"/buckets/{bucket_id}/recordings/{todo_id}/comments.json")
-    if not data:
-        return []
-    if isinstance(data, list):
-        return data
-    return data.get("comments", [])
+async def get_comments(bucket_id: str, todo_id: str, count: int | None = None) -> list:
+    """Comments oldest-first. Basecamp pages them 15 at a time starting from
+    the oldest, so page 1 alone misses the newest comments on a long thread,
+    which is where deadlines get set or moved. With the to-do's
+    comments_count we fetch the last two pages instead."""
+    path = f"/buckets/{bucket_id}/recordings/{todo_id}/comments.json"
+    pages = [1]
+    if count and count > 15:
+        last = -(-count // 15)
+        pages = [last - 1, last]
+    out = []
+    for page in pages:
+        data = await _get(path, {"page": page} if page > 1 else None)
+        if isinstance(data, dict):
+            data = data.get("comments", [])
+        out.extend(data or [])
+    return out
 
 
 async def get_todo_detail(bucket_id: str, todo_id: str) -> dict | None:
@@ -530,7 +540,7 @@ async def get_designer_todos(designer_bc_id: int) -> list:
         try:
             async with sem:
                 return await asyncio.wait_for(
-                    get_comments(bucket_id, str(t["id"])), timeout=8.0
+                    get_comments(bucket_id, str(t["id"]), t.get("comments_count")), timeout=8.0
                 )
         except Exception:
             return []
@@ -592,7 +602,9 @@ async def get_designer_todos(designer_bc_id: int) -> list:
                         and (handed_off is None or _ts(c["created_at"]) > _ts(handed_off))]
             revisions_since = min(returned, key=_ts) if returned else handed_off
 
-        # HDD priority: step due_on (authoritative) > comment/title HDD > parent todo due_on
+        # HDD priority: step due_on (authoritative) > comment/title HDD. The
+        # to-do's own due_on is never the deadline: it's the day the work is
+        # scheduled on (Richard, 2026-12-08), so it's not a fallback either.
         step_due = designer_step.get("due_on") if designer_step else None
         # pop so the **fields spread below can't clobber the computed chain
         parsed_hdd = fields.pop("hdd", None)
@@ -604,8 +616,6 @@ async def get_designer_todos(designer_bc_id: int) -> list:
                 hdd, hdd_source = step_due, "step"
             elif parsed_hdd:
                 hdd, hdd_source = parsed_hdd, parsed_src or "title"
-            elif t.get("due_on"):
-                hdd, hdd_source = t["due_on"], "due_on"
 
         results.append({
             "id": t["id"],

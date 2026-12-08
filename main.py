@@ -1070,7 +1070,7 @@ async def _fetch_person(d: dict, overrides: dict, week_end: str) -> dict:
         # Step due_on is authoritative — always wins over SQLite overrides and comment-parsed HDD
         designer_step = t.get("designer_step")
         step_due = designer_step.get("due_on") if designer_step else None
-        # Priority: step due_on → manual override → comment/title HDD → todo due_on
+        # Priority: step due_on → manual override → comment/title HDD (never the todo due_on)
         hdd    = step_due or ov.get("hdd") or t.get("hdd")
         hdd_src = "step" if step_due else ("override" if ov.get("hdd") else t.get("hdd_source"))
         # A comment deadline weeks in the past is abandoned, not late.

@@ -20,9 +20,10 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import store, basecamp as bc
+from parsers import parse_comment_due, parse_hdd
 
 EST = ZoneInfo("America/New_York")
-CACHE_KEY = "email_ops_v2"
+CACHE_KEY = "email_ops_v3"
 CACHE_TTL = 900  # 15 minutes; these lists change a few times a day at most
 
 SOP_URL = "https://app.basecamp.com/5471057/buckets/35685312/documents/10478175282"
@@ -394,7 +395,23 @@ def _build_campaign(todo: dict, client: dict, designer_bc_id: int, today: date) 
         phase, tag, target, target_src, send_cfg = None, None, None, None, None
     on_hold = bool(_HOLD_RE.search(title))
     ms = _milestones(target, client, send_cfg) if target else None
-    due = date.fromisoformat(todo["due_on"]) if todo.get("due_on") else None
+    # The to-do's own due_on is never the deadline (it's when the work is
+    # scheduled). The real due date is an open sub-task's due date, else a
+    # deadline set in the comments (read in context), else an HDD in the title.
+    step_dues = [s["due_on"] for s in todo.get("steps") or [] if not s.get("completed") and s.get("due_on")]
+    if step_dues:
+        due_iso, due_src = min(step_dues), "step"
+    else:
+        due_iso, _ = parse_comment_due(todo.get("_comments") or [])
+        due_src = "comment" if due_iso else None
+        if not due_iso:
+            due_iso = parse_hdd(title)
+            due_src = "title" if due_iso else None
+    # A comment or title date long past belonged to an earlier phase (the
+    # copy deadline on a to-do that's now in [REPORT]), not to today's work
+    if due_src in ("comment", "title") and (today - date.fromisoformat(due_iso)).days > STALE_DUE_DAYS:
+        due_iso, due_src = None, None
+    due = date.fromisoformat(due_iso) if due_iso else None
     internal = client.get("approver") == "internal"
     flags = []
 
@@ -468,6 +485,7 @@ def _build_campaign(todo: dict, client: dict, designer_bc_id: int, today: date) 
         "send_label": send_cfg["label"] if send_cfg else None,
         "month": month, "target_send": target.isoformat() if target else None, "target_source": target_src,
         "milestones": ms, "due_on": todo.get("due_on"),
+        "due": due_iso, "due_source": due_src,
         "next_label": next_label, "next_date": next_date, "status": status, "flags": flags,
         "action": action, "waiting_on": waiting_on,
         "clean_title": ("%s %s (template not filled in)" % (_MONTHS[month - 1].title(), send_cfg["label"] if send_cfg else "email")
@@ -577,6 +595,17 @@ async def compute(force: bool = False) -> dict:
             return cached
     today = _today()
     raw = await asyncio.gather(*[_fetch_client(c) for c in EMAIL_CLIENTS])
+    # Comment threads for open to-dos, where deadlines get set and moved
+    sem = asyncio.Semaphore(4)
+    async def _comments(t):
+        async with sem:
+            try:
+                t["_comments"] = await asyncio.wait_for(
+                    bc.get_comments(str(t["bucket"]["id"]), str(t["id"]), t.get("comments_count")), timeout=10.0)
+            except Exception:
+                t["_comments"] = []
+    await asyncio.gather(*[_comments(t) for todos in raw for t in todos
+                           if not t.get("completed") and t.get("comments_count") and t.get("bucket")])
     clients_out = []
     for client, todos in zip(EMAIL_CLIENTS, raw):
         brief_url = (f"https://app.basecamp.com/5471057/buckets/{client['bucket']}/todos/{client['brief_todo']}"
