@@ -1,0 +1,172 @@
+{
+  "basecamp.py": {
+    "mtime": 1796749279.2014437,
+    "ast_hash": "d2aad0c971bc7b2f28f1dcef226a7130",
+    "semantic_hash": ""
+  },
+  "email_ops.py": {
+    "mtime": 1797452794.507913,
+    "ast_hash": "a73e91bbaaa7d78a7be18aa386e39571",
+    "semantic_hash": ""
+  },
+  "everhour.py": {
+    "mtime": 1792151555.4643652,
+    "ast_hash": "97b8463b7891daf74ab67efde8e59c2d",
+    "semantic_hash": ""
+  },
+  "main.py": {
+    "mtime": 1797433934.3811185,
+    "ast_hash": "45b45ae5cb48c3a96e30d19d275a71f6",
+    "semantic_hash": ""
+  },
+  "parsers.py": {
+    "mtime": 1797452612.7316916,
+    "ast_hash": "a08afc965ecb07e7e019c75ef0f29a6a",
+    "semantic_hash": ""
+  },
+  "static/app.js": {
+    "mtime": 1796138979.4942045,
+    "ast_hash": "2b8a3e663873fa95256210d85cf6fc70",
+    "semantic_hash": ""
+  },
+  "static/designer.js": {
+    "mtime": 1797433934.4329908,
+    "ast_hash": "e68c09225140f7871c92f54bf9d5bc37",
+    "semantic_hash": ""
+  },
+  "static/qa-cert.js": {
+    "mtime": 1787677183.8768601,
+    "ast_hash": "5bcd91aaa3f2ba9443309acab2259cc4",
+    "semantic_hash": ""
+  },
+  "static/shared.js": {
+    "mtime": 1797452716.989616,
+    "ast_hash": "699d951414de442e87bf20d8ff0ed370",
+    "semantic_hash": ""
+  },
+  "store.py": {
+    "mtime": 1793918414.9531443,
+    "ast_hash": "72bc9d84e95940b3fae1d4ad07cbb64f",
+    "semantic_hash": ""
+  },
+  "DELEGATION_GUIDELINES.md": {
+    "mtime": 1781175031.816735,
+    "ast_hash": "7c076a4e76f67908813d826e7aeb7020",
+    "semantic_hash": ""
+  },
+  "DESIGN.md": {
+    "mtime": 1784933094.1733704,
+    "ast_hash": "46fb7ef861c4e6eb41f4509ece00f8bd",
+    "semantic_hash": ""
+  },
+  "PRODUCT.md": {
+    "mtime": 1783528821.5734499,
+    "ast_hash": "0ac6ca7058c68db53234c403b4c597a4",
+    "semantic_hash": ""
+  },
+  "requirements.txt": {
+    "mtime": 1780624516.1245189,
+    "ast_hash": "25976353bf69a6aeafc4292f70ca60f0",
+    "semantic_hash": ""
+  },
+  "static/designer.html": {
+    "mtime": 1797433934.3951864,
+    "ast_hash": "a67433c6d22a279da8a7721fbda2a94d",
+    "semantic_hash": ""
+  },
+  "static/fonts/OFL.txt": {
+    "mtime": 1784932053.2869034,
+    "ast_hash": "cd5b2c2b0f9ac452dfdbed0b4618a48e",
+    "semantic_hash": ""
+  },
+  "static/index.html": {
+    "mtime": 1796138979.493111,
+    "ast_hash": "b707e1533caf63d0a01304b72654c6c5",
+    "semantic_hash": ""
+  },
+  "static/qa-cert.html": {
+    "mtime": 1785509576.6024697,
+    "ast_hash": "a7530d8c3f5af3c86623510135c29ba7",
+    "semantic_hash": ""
+  },
+  "static/favicon.svg": {
+    "mtime": 1785245946.2178166,
+    "ast_hash": "b8f2b214456a16335374c980f07ae964",
+    "semantic_hash": ""
+  },
+  "static/img/avatars/44800252.jpg": {
+    "mtime": 1785244747.078073,
+    "ast_hash": "07e6bcabd7fb5148a401eca7dd786ee4",
+    "semantic_hash": ""
+  },
+  "static/img/avatars/45896266.jpg": {
+    "mtime": 1785244747.1436229,
+    "ast_hash": "3899cd2f91dd0369a5e30ceb2458dc47",
+    "semantic_hash": ""
+  },
+  "static/img/avatars/46567979.jpg": {
+    "mtime": 1785244746.939745,
+    "ast_hash": "84e635a7543631f9d3b6da28dd152251",
+    "semantic_hash": ""
+  },
+  "static/img/avatars/46905124.jpg": {
+    "mtime": 1785244747.2214515,
+    "ast_hash": "bce7068aa90cb698250e574e02d37390",
+    "semantic_hash": ""
+  },
+  "static/img/avatars/48051100.jpg": {
+    "mtime": 1785244747.116099,
+    "ast_hash": "b2fc12c1016eadd9156ee34c31c85b4e",
+    "semantic_hash": ""
+  },
+  "static/img/avatars/49482127.jpg": {
+    "mtime": 1785244747.214109,
+    "ast_hash": "94db633f567c35461ebbc981b7e8ad06",
+    "semantic_hash": ""
+  },
+  "static/img/avatars/52244353.jpg": {
+    "mtime": 1785244747.1593523,
+    "ast_hash": "a7f513f520d9812c585d34bef8ef7ea1",
+    "semantic_hash": ""
+  },
+  "static/img/avatars/52471282.jpg": {
+    "mtime": 1785244747.2382934,
+    "ast_hash": "79a53d0147e409fb69c54fbdf991fe64",
+    "semantic_hash": ""
+  },
+  "static/img/avatars/52991964.jpg": {
+    "mtime": 1790169933.6129181,
+    "ast_hash": "4e78637b2639ecefa914ff523cdbbbdf",
+    "semantic_hash": ""
+  },
+  "static/img/dr_logo_full.png": {
+    "mtime": 1784932053.2523959,
+    "ast_hash": "e3da20235b53896826ea021bcf0f1d31",
+    "semantic_hash": ""
+  },
+  "static/img/dr_logo_navbar.png": {
+    "mtime": 1784932053.2580667,
+    "ast_hash": "875b19230940149883550bc57a1618d8",
+    "semantic_hash": ""
+  },
+  "static/img/dr_logo_original.png": {
+    "mtime": 1784932053.271496,
+    "ast_hash": "842e687462804e91e3c11b0c90b01823",
+    "semantic_hash": ""
+  },
+  "static/img/icons/everhour.svg": {
+    "mtime": 1787677420.9190016,
+    "ast_hash": "2400f2abf83d7105621db94f9a95b656",
+    "semantic_hash": ""
+  },
+  "static/img/icons/lightbulb-off.png": {
+    "mtime": 1785260188.2048974,
+    "ast_hash": "7b1497be84b6b67d77ba209e5dd4d8bb",
+    "semantic_hash": ""
+  },
+  "static/img/icons/lightbulb-on.png": {
+    "mtime": 1785260188.2236042,
+    "ast_hash": "56a1aaecc014b3763cf9c636b14ba7c9",
+    "semantic_hash": ""
+  }
+}

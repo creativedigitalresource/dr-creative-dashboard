@@ -159,10 +159,15 @@ def parse_comment_send(comments: list[dict]) -> tuple[str | None, dict | None]:
             for m in _SEND_RE.finditer(sentence):
                 start = max(m.start() - 40, sentence.rfind(",", 0, m.start()) + 1,
                             sentence.rfind(";", 0, m.start()) + 1, 0)
-                if _NOT_A_SEND.search(sentence[start:m.end()]):
+                # ...and forward to the end of the clause ("to Dec 6th for report")
+                stop = min([i for i in (sentence.find(",", m.end()), sentence.find(";", m.end())) if i >= 0]
+                           + [m.end() + 30])
+                if _NOT_A_SEND.search(sentence[start:stop]):
                     continue
+                # Unlike deadlines, a past send date still counts: a report
+                # saying "Send Date: 11/6" is when it actually went out
                 d = _resolve_comment_date(m, said_on)
-                if d and d >= said_on - timedelta(days=1):
+                if d:
                     return d.isoformat(), comment
     return None, None
 
