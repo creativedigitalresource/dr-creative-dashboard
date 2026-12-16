@@ -20,10 +20,10 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import store, basecamp as bc
-from parsers import parse_comment_due, parse_hdd, hdd_is_current
+from parsers import parse_comment_due, parse_comment_send, parse_hdd, hdd_is_current
 
 EST = ZoneInfo("America/New_York")
-CACHE_KEY = "email_ops_v3"
+CACHE_KEY = "email_ops_v4"
 CACHE_TTL = 900  # 15 minutes; these lists change a few times a day at most
 
 SOP_URL = "https://app.basecamp.com/5471057/buckets/35685312/documents/10478175282"
@@ -388,12 +388,22 @@ def _build_campaign(todo: dict, client: dict, designer_bc_id: int, today: date) 
         if done_at:
             ref = date.fromisoformat(done_at) - timedelta(days=20)
     target, target_src = _target_send(todo, client, send_cfg, month, ref)
+    # A send date set or moved in the comments is newer than the brief,
+    # the title or the cadence, so it wins (Richard, 2026-12-08: DebtHelper
+    # was rescheduled in the thread and still read as unsent).
+    if not todo.get("completed"):
+        moved, _ = parse_comment_send(todo.get("_comments") or [])
+        if moved:
+            target, target_src = date.fromisoformat(moved), "comment"
     if month is None and target_src != "to-do" and not (send_cfg and send_cfg.get("match")
                                                        and re.search(send_cfg["match"], title, re.I)):
         # No month, no send date, no send keyword: a call or admin to-do
         # that happens to carry a [TAG], not a campaign.
         phase, tag, target, target_src, send_cfg = None, None, None, None, None
     on_hold = bool(_HOLD_RE.search(title))
+    # A send date guessed from past sends isn't a deadline anyone agreed to:
+    # nothing is called late or "send passed" off it, only flagged to check.
+    date_estimated = bool(target_src == "cadence" and send_cfg and send_cfg.get("estimated"))
     ms = _milestones(target, client, send_cfg) if target else None
     # The to-do's own due_on is never the deadline (it's when the work is
     # scheduled). The real due date is an open sub-task's due date, else a
@@ -438,7 +448,7 @@ def _build_campaign(todo: dict, client: dict, designer_bc_id: int, today: date) 
     if on_hold:
         status = "on_hold"
     elif phase is not None and phase < 5 and target and target < today:
-        status = "send_passed"
+        status = "behind" if date_estimated else "send_passed"
     if _TEMPLATE_RE.search(title):
         flags.append("Template not filled in")
     if not due:
@@ -449,6 +459,12 @@ def _build_campaign(todo: dict, client: dict, designer_bc_id: int, today: date) 
         flags.append("Due date is after the approval deadline")
 
     assignee_ids = [p.get("id") for p in todo.get("assignees") or []]
+    # An open step assigned to the designer puts the ball with them, even
+    # when the parent to-do is assigned to the AM or Richard
+    step_ids = [p.get("id") for st in todo.get("steps") or [] if not st.get("completed")
+                for p in st.get("assignees") or []]
+    if designer_bc_id in step_ids and designer_bc_id not in assignee_ids:
+        assignee_ids = assignee_ids + [designer_bc_id]
     steps = []
     for s in todo.get("steps") or []:
         steps.append({"title": s.get("title"), "due_on": s.get("due_on"), "completed": s.get("completed"),
@@ -486,6 +502,7 @@ def _build_campaign(todo: dict, client: dict, designer_bc_id: int, today: date) 
         "send_key": send_cfg["key"] if send_cfg else None,
         "send_label": send_cfg["label"] if send_cfg else None,
         "month": month, "target_send": target.isoformat() if target else None, "target_source": target_src,
+        "date_estimated": date_estimated,
         "milestones": ms, "due_on": todo.get("due_on"),
         "due": due_iso, "due_source": due_src,
         "next_label": next_label, "next_date": next_date, "status": status, "flags": flags,
@@ -573,6 +590,7 @@ def _expected_sends(client: dict, campaigns: list, today: date) -> list:
             if match:
                 c = sorted(match, key=lambda c: c["completed"])[0]
                 row.update(todo_id=c["id"], todo_url=c["url"], date=c["target_send"] or d.isoformat(),
+                           estimated=c["target_source"] == "cadence" and bool(s.get("estimated")),
                            status="done" if c["completed"] or c["phase"] == 6 else "linked")
             else:
                 if d < today - timedelta(days=3):

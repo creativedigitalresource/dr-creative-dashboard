@@ -1951,6 +1951,23 @@ input.cal-filter-select { font-weight: 500; }
 .em-parked ul { margin: 6px 0 6px 18px; display: flex; flex-direction: column; gap: 3px; }
 .em-parked em { color: var(--text-muted); }
 
+/* Attention needed / clean-day line / sub-tabs / month health (2026-12-16) */
+.em-attention { border-left: 4px solid var(--danger); margin-bottom: 16px; }
+.em-attention h3 { color: #b91c1c; }
+.em-clear { background: var(--success-light); color: #047857; font-weight: 600; font-size: 13px; border-radius: var(--radius); padding: 10px 16px; margin-bottom: 16px; }
+.em-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+.em-tabs .tab-btn { display: flex; align-items: center; gap: 4px; padding: 9px 16px; }
+.em-stack { margin-bottom: 16px; }
+.em-mhealth { display: flex; align-items: center; gap: 18px; margin: 2px 0 8px; }
+.em-mhealth-n { font-size: 24px; font-weight: 800; white-space: nowrap; }
+.em-mhealth-n span { font-size: 13px; font-weight: 600; color: var(--text-muted); }
+.em-mhealth-bar { flex: 1; display: flex; height: 8px; border-radius: var(--radius-pill); overflow: hidden; background: var(--surface2); }
+.em-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
+.em-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+.em-legend b { color: var(--text); }
+.em-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.em-chip { font-size: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 9px; background: var(--surface); }
+.em-chip b { margin-right: 4px; }
 @media (max-width: 1400px) {
   .em-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

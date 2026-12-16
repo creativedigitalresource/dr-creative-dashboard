@@ -136,6 +136,37 @@ def _newest_comment_due(comments: list[dict]) -> tuple[str | None, dict | None]:
     return None, None
 
 
+# A send date set or moved in the comments ("scheduled for Friday",
+# "rescheduling the send to 12/11", "going out on the 15th" is not matched:
+# it needs a real date token). Newest comment wins, like deadlines.
+_SEND_KW = (r"(?:re)?schedul(?:ed|ing|e)|send(?:ing)?(?:\s+date)?|sent\s+out|go(?:es|ing)\s+out"
+            r"|go(?:es|ing)?\s+live|push(?:ed|ing)?|mov(?:ed|ing)")
+_SEND_RE = re.compile(
+    rf"(?P<kw>{_SEND_KW})(?:[\s:,\-\u2013]+[a-z']+){{0,5}}?[\s:,\-\u2013]+(?:{_DATE_TOKEN})\b"
+    # "Wednesday, Dec 17": the explicit date wins over the weekday
+    rf"(?!,?\s+(?:{'|'.join(_MONTHS)})[a-z]*\.?\s+\d|,?\s+\d{{1,2}}/\d)", re.IGNORECASE)
+_NOT_A_SEND = re.compile(r"\b(?:HDD|due|deadline|approv\w*|report|meeting|call|zoom|ooo|out of (?:the )?office|pto)\b", re.IGNORECASE)
+
+
+def parse_comment_send(comments: list[dict]) -> tuple[str | None, dict | None]:
+    for comment in reversed(comments):
+        text = strip_html(comment.get("content", ""))
+        try:
+            said_on = date.fromisoformat((comment.get("created_at") or "")[:10])
+        except ValueError:
+            said_on = date.today()
+        for sentence in re.split(r"(?<=[.!?])\s+|\n", text):
+            for m in _SEND_RE.finditer(sentence):
+                start = max(m.start() - 40, sentence.rfind(",", 0, m.start()) + 1,
+                            sentence.rfind(";", 0, m.start()) + 1, 0)
+                if _NOT_A_SEND.search(sentence[start:m.end()]):
+                    continue
+                d = _resolve_comment_date(m, said_on)
+                if d and d >= said_on - timedelta(days=1):
+                    return d.isoformat(), comment
+    return None, None
+
+
 def parse_pdd(text: str) -> str | None:
     return parse_date_field("PDD", text)
 
