@@ -66,6 +66,16 @@ LOGGED_SYNC_BC_IDS = {d["bc_id"] for d in DESIGNERS} | {ME["bc_id"]}
 # a bc_id here to revoke access at any time.
 DELEGATE_ENABLED_BC_IDS = {46567979}  # Gaby
 
+# Team Pulse (whole-team roster + Past Due / At Risk / Needs a Decision) on
+# a designer's own page, granted on its own and with an expiry, separate
+# from To Delegate. Gaby: 45.5 days from 2026-12-16 (Richard, 2026-12-16).
+PULSE_ENABLED_UNTIL = {46567979: datetime(2027, 1, 30, 12, 0, tzinfo=ZoneInfo("America/New_York"))}
+
+
+def _pulse_enabled(bc_id) -> bool:
+    until = PULSE_ENABLED_UNTIL.get(int(bc_id))
+    return bool(until) and datetime.now(until.tzinfo) < until
+
 # My Stuff priority roster (2026-08-19, Richard-confirmed) — who a todo is
 # "from" groups it for display. Keyed by Basecamp person id, not name
 # strings: two different people can have near-identical names (e.g. the
@@ -1662,7 +1672,7 @@ async def api_auto_assign(todo_id: str, as_token: str = ""):
     if not bc.has_user_login(bc_id):
         return await _auto_assign_impl(todo_id)
     with bc.acting_as(bc_id):
-        res = await _auto_assign_impl(todo_id)
+        res = await _auto_assign_impl(todo_id, poster_bc_id=int(bc_id))
     if isinstance(res, dict) and res.get("ok") is False and "Basecamp" in (res.get("error") or ""):
         name = next((d["name"] for d in DESIGNERS if str(d["bc_id"]) == str(bc_id)), "your")
         res["error"] += (f" This ran with {name}'s own Basecamp login — check that "
@@ -1670,7 +1680,7 @@ async def api_auto_assign(todo_id: str, as_token: str = ""):
     return res
 
 
-async def _auto_assign_impl(todo_id: str):
+async def _auto_assign_impl(todo_id: str, poster_bc_id: int | None = None):
     """Delegates a To Delegate row in one action: assigns the parent to-do
     to the designer and moves its due_on to today (the day it's picked up
     — not the real deadline, which lives on the step below), creates a
@@ -1750,9 +1760,15 @@ async def _auto_assign_impl(todo_id: str):
     hdd_date = date.fromisoformat(hdd)
     hdd_fmt = f"{hdd_date.month}/{hdd_date.day:02d}"
     est_fmt = f"{float(est):g}" if est else "0"
+    # A delegate assigning to herself, posting under her own login, says so
+    # instead of "Hey <herself>" (Richard, 2026-12-16).
+    if poster_bc_id is not None and poster_bc_id == int(designer_bc_id):
+        opener = "Hey team, taking this one myself."
+    else:
+        opener = (f"Hey {mention}! Sending this one your way. "
+                  f"Please let me know if you have any questions before or during the project. Thank you!")
     comment = (
-        f"<div>Hey {mention}! Sending this one your way. "
-        f"Please let me know if you have any questions before or during the project. Thank you!"
+        f"<div>{opener}"
         f"<br><br>"
         f'<strong>HDD: {html.escape(hdd_fmt)}</strong><br>'
         f'<strong>EST: {html.escape(est_fmt)}hrs</strong></div>'
@@ -1978,6 +1994,7 @@ async def api_my(token: str):
             "estimate_guide": _compute_estimate_guide(d["bc_id"]),
             "qa_enabled": d["bc_id"] in QA_ENABLED_BC_IDS,
             "delegate_enabled": d["bc_id"] in DELEGATE_ENABLED_BC_IDS,
+            "pulse_enabled": _pulse_enabled(d["bc_id"]),
             "email_enabled": email_ops.designer_has_clients(d["bc_id"]),
             "basecamp_connected": d["bc_id"] in DELEGATE_ENABLED_BC_IDS and bc.has_user_login(d["bc_id"]),
             "last_updated": max(

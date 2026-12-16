@@ -260,7 +260,7 @@ async function loadMe() {
   // The tab bar shows when there's more than My Week to switch to: the
   // Email tab for anyone with email clients, the coverage tabs only for
   // delegate_enabled. Each button says which grant it needs.
-  if (_me.delegate_enabled || _me.email_enabled) {
+  if (_me.delegate_enabled || _me.email_enabled || _me.pulse_enabled) {
     document.getElementById("my-tab-nav").style.display = "";
     document.querySelectorAll("#my-tab-nav [data-needs]").forEach(b => {
       b.style.display = _me[`${b.dataset.needs}_enabled`] ? "" : "none";
