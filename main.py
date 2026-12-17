@@ -1995,7 +1995,7 @@ async def api_my(token: str):
             "qa_enabled": d["bc_id"] in QA_ENABLED_BC_IDS,
             "delegate_enabled": d["bc_id"] in DELEGATE_ENABLED_BC_IDS,
             "pulse_enabled": _pulse_enabled(d["bc_id"]),
-            "email_enabled": email_ops.designer_has_clients(d["bc_id"]),
+            "email_enabled": email_ops.designer_has_clients(d["bc_id"]) or int(d["bc_id"]) in EMAIL_TEAM_VIEW_BC_IDS,
             "basecamp_connected": d["bc_id"] in DELEGATE_ENABLED_BC_IDS and bc.has_user_login(d["bc_id"]),
             "last_updated": max(
                 _cached_data.get("last_updated") or 0,
@@ -2016,6 +2016,11 @@ async def api_email(refresh: int = 0):
     return {**data, "people": _email_people()}
 
 
+# Designers who can switch to a teammate's Email list (Richard, 2026-12-17).
+# They open on their own list; everyone else only ever sees their own.
+EMAIL_TEAM_VIEW_BC_IDS = {46567979}
+
+
 @app.get("/api/my/{token}/email")
 async def api_my_email(token: str, refresh: int = 0):
     if not store.resolve_designer_token(token):
@@ -2024,7 +2029,9 @@ async def api_my_email(token: str, refresh: int = 0):
     if not d:
         return {"warming": True}
     data = await email_ops.compute(force=bool(refresh))
-    return {**email_ops.for_designer(data, d["bc_id"]), "people": _email_people()}
+    if int(d["bc_id"]) in EMAIL_TEAM_VIEW_BC_IDS:
+        return {**data, "people": _email_people(), "self_bc_id": str(d["bc_id"]), "team_view": True}
+    return {**email_ops.for_designer(data, d["bc_id"]), "people": _email_people(), "self_bc_id": str(d["bc_id"])}
 
 
 @app.post("/api/my/{token}/refresh")
