@@ -1221,7 +1221,7 @@ function _overviewStats(d, weekOffset = 0) {
   // window the backend forecast is scoped to.
   const pipelineHours = weekOffset === 0 ? (d.pipeline_hours || 0) : 0;
   const projectedPct = cap > 0 ? Math.round(((weekly_est + pipelineHours) / cap) * 100) : 0;
-  return { weekly_est, cap, pct, active, pastDue, free, pipelineHours, projectedPct };
+  return { weekly_est, cap, pct, active, pastDue, free, pipelineHours, projectedPct, weekOffset };
 }
 
 // One color rule for every capacity bar (Overview/Team Pulse, My Week, the
@@ -1246,6 +1246,28 @@ function _isOOOToday(d) {
   return (d.pto || []).some(p => p.date === today);
 }
 
+// For a week other than the current one, the "OOO Today" signal means
+// nothing, so the badge describes that week instead (Richard, 2026-12-17).
+// The badge names only the person's own days off (an office closure is
+// everyone's, so it says nothing about them), but closures still count
+// toward graying the avatar when they're out most of the week (3+ days).
+function _weekOOO(d, weekOffset) {
+  const [y, m, dd] = getWeekBounds(weekOffset).start.split("-").map(Number);
+  const days = ["Mon", "Tue", "Wed", "Thu", "Fri"];
+  const dates = days.map((_, i) => localISO(new Date(y, m - 1, dd + i)));
+  const own = new Set(), closed = new Set();
+  for (const p of d.pto || []) (p.closed ? closed : own).add(p.date);
+  const ownIdx = dates.map((dt, i) => own.has(dt) ? i : -1).filter(i => i >= 0);
+  const outCount = dates.filter(dt => own.has(dt) || closed.has(dt)).length;
+  if (!ownIdx.length) return null;
+  let label;
+  if (ownIdx.length === 5) label = "OOO all week";
+  else if (ownIdx.length > 1 && ownIdx[ownIdx.length - 1] - ownIdx[0] === ownIdx.length - 1)
+    label = `OOO ${days[ownIdx[0]]}–${days[ownIdx[ownIdx.length - 1]]}`;
+  else label = "OOO " + ownIdx.map(i => days[i]).join(", ");
+  return { label, mostly: outCount >= 3 };
+}
+
 function renderPulseItem(d, s, ctx = "manager") {
   const expanded = _pulseExpanded[ctx].has(String(d.bc_id));
   const freeCls = s.free <= 2 ? "low" : s.free <= 8 ? "mid" : "ok";
@@ -1253,14 +1275,20 @@ function renderPulseItem(d, s, ctx = "manager") {
   const overdue = s.pastDue.length
     ? `<span class="pulse-overdue">${s.pastDue.length} past due</span>`
     : `<span class="pulse-overdue none">&mdash;</span>`;
-  const oooToday = _isOOOToday(d);
+  let ooo = null;
+  if (s.weekOffset) {
+    ooo = _weekOOO(d, s.weekOffset);
+  } else if (_isOOOToday(d)) {
+    ooo = { label: "OOO Today", mostly: true };
+  }
+  const dim = ooo && ooo.mostly;
   return `
   <div class="pulse-item${expanded ? " open" : ""}">
     <div class="pulse-row" onclick="togglePulseRow('${d.bc_id}','${ctx}')">
-      ${avatarHTML(d, oooToday ? { cls: "avatar avatar-ooo" } : {})}
-      <div class="pulse-name${oooToday ? " pulse-name-ooo" : ""}">
+      ${avatarHTML(d, dim ? { cls: "avatar avatar-ooo" } : {})}
+      <div class="pulse-name${dim ? " pulse-name-ooo" : ""}">
         ${esc(d.name)}
-        ${oooToday ? `<span class="ooo-badge">OOO Today</span>` : ""}
+        ${ooo ? `<span class="ooo-badge">${ooo.label}</span>` : ""}
       </div>
       <div class="pulse-bar-wrap">
         <div class="cap-bar-outer"><div class="cap-bar-inner ${capacityBarCls(s.weekly_est, s.cap)}" style="width:${Math.min(100, s.pct)}%"></div></div>
